@@ -50,13 +50,19 @@
                 <button type="button" class="nav-tab active" data-tab="polizas" onclick="switchMainTab('polizas')">
                     <i class="fa-solid fa-file-shield"></i> Pólizas
                 </button>
+                <button type="button" class="nav-tab" data-tab="clientes" onclick="switchMainTab('clientes')">
+                    <i class="fa-solid fa-users"></i> Clientes <span id="clientes-incomplete-badge" class="nav-badge nav-badge-warn hidden">0</span>
+                </button>
+                <button type="button" class="nav-tab" data-tab="companias" onclick="switchMainTab('companias')">
+                    <i class="fa-solid fa-building"></i> Compañías
+                </button>
                 <button type="button" class="nav-tab" data-tab="siniestros" onclick="switchMainTab('siniestros')">
                     <i class="fa-solid fa-car-burst"></i> Siniestros <span id="siniestros-open-badge" class="nav-badge hidden">0</span>
                 </button>
             </nav>
             <div class="user-info">
                 <span><i class="fa-solid fa-user-tie"></i> Usuario: <strong id="current-user">pasprueba</strong></span>
-                <button id="btn-logout" class="btn-outline"><i class="fa-solid fa-right-from-bracket"></i> Salir</button>
+                <button id="btn-logout" class="btn-outline btn-sm"><i class="fa-solid fa-right-from-bracket"></i> Salir</button>
             </div>
         </header>
 
@@ -68,10 +74,27 @@
                         <h3><i class="fa-solid fa-user-pen"></i> Clientes con datos faltantes (<span id="incomplete-count">0</span>)</h3>
                         <p>Hay clientes importados o cargados a los que les falta <strong>domicilio, teléfono o correo electrónico</strong>.</p>
                     </div>
-                    <button class="btn-warning" onclick="openModal('modal-clientes-incompletos', true)">
-                        <i class="fa-solid fa-list-check"></i> Revisar y Completar Datos
+                    <button class="btn-warning btn-sm" onclick="switchMainTab('clientes'); setClientIncompleteFilter(true);">
+                        <i class="fa-solid fa-list-check"></i> Revisar y Completar
                     </button>
                 </div>
+            </section>
+
+            <!-- Panel de Avisos de Cobranza (Efectivo - Vence hoy / programados) -->
+            <section id="cobranza-alerts-panel" class="alerts-section alert-cobranza-box hidden">
+                <div class="alert-banner-row" style="margin-bottom:0.65rem;">
+                    <h3 style="margin-bottom:0; color:#047857;"><i class="fa-solid fa-money-bill-transfer"></i> Avisos de Cobranza — Pólizas en Efectivo</h3>
+                    <button type="button" class="btn-secondary btn-sm" onclick="goToCobranzaEfectivo()">
+                        <i class="fa-solid fa-filter"></i> Filtrar efectivo en Pólizas
+                    </button>
+                </div>
+                <div id="cobranza-alerts-list" class="alerts-grid"></div>
+            </section>
+
+            <!-- Panel de Avisos de Siniestros Programados -->
+            <section id="siniestros-alerts-panel" class="alerts-section alert-siniestro-box hidden">
+                <h3><i class="fa-solid fa-clipboard-list"></i> Recordatorios y Seguimiento de Siniestros</h3>
+                <div id="siniestros-alerts-list" class="alerts-grid"></div>
             </section>
 
             <!-- Panel de Alertas de Renovación (15 días antes) -->
@@ -88,19 +111,16 @@
                 <div class="actions-header">
                     <h2>Mis Pólizas</h2>
                     <div class="action-buttons">
-                        <button class="btn-outline-dark" onclick="openCompaniasModal()">
+                        <button class="btn-outline-dark btn-sm" onclick="switchMainTab('companias')">
                             <i class="fa-solid fa-building"></i> Compañías
                         </button>
-                        <button class="btn-excel" onclick="openModal('modal-masiva')">
+                        <button class="btn-excel btn-sm" onclick="openModal('modal-masiva')">
                             <i class="fa-solid fa-file-excel"></i> Carga Masiva (Excel)
                         </button>
-                        <button class="btn-outline-dark" onclick="openModal('modal-clientes-incompletos', false)">
-                            <i class="fa-solid fa-users"></i> Clientes
-                        </button>
-                        <button class="btn-secondary" onclick="openClienteModal()">
+                        <button class="btn-secondary btn-sm" onclick="openClienteModal()">
                             <i class="fa-solid fa-user-plus"></i> Cargar Cliente
                         </button>
-                        <button class="btn-primary" onclick="openPolizaModal()">
+                        <button class="btn-primary btn-sm" onclick="openPolizaModal()">
                             <i class="fa-solid fa-file-circle-plus"></i> Cargar Póliza
                         </button>
                     </div>
@@ -116,15 +136,24 @@
                     <div id="company-filters" class="company-filters"></div>
                 </div>
 
-                <!-- Filtros Especiales de Vigencia, Pago y Orden -->
+                <!-- Filtros Especiales de Vigencia, Pago, Estado y Orden -->
                 <div class="filters-bar secondary-filters">
                     <div class="quick-filters">
-                        <button type="button" class="chip-btn active" data-quick="TODAS" onclick="setQuickFilter('TODAS', this)">Todas las pólizas</button>
+                        <button type="button" class="chip-btn active" data-quick="TODAS" onclick="setQuickFilter('TODAS', this)">Todas</button>
+                        <button type="button" class="chip-btn" data-quick="VIGENTES" onclick="setQuickFilter('VIGENTES', this)">
+                            <i class="fa-solid fa-check-circle"></i> Vigentes
+                        </button>
                         <button type="button" class="chip-btn" data-quick="PROXIMAS" onclick="setQuickFilter('PROXIMAS', this)">
-                            <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer (30 días)
+                            <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer (30d)
                         </button>
                         <button type="button" class="chip-btn" data-quick="EFECTIVO" onclick="setQuickFilter('EFECTIVO', this)">
-                            <i class="fa-solid fa-money-bill-wave"></i> En Efectivo
+                            <i class="fa-solid fa-money-bill-wave"></i> Cobranza Efectivo
+                        </button>
+                        <button type="button" class="chip-btn" data-quick="VENCE_HOY_EFECTIVO" onclick="setQuickFilter('VENCE_HOY_EFECTIVO', this)">
+                            <i class="fa-solid fa-bell"></i> Aviso Cobranza Hoy
+                        </button>
+                        <button type="button" class="chip-btn" data-quick="ANULADAS" onclick="setQuickFilter('ANULADAS', this)">
+                            <i class="fa-solid fa-ban"></i> Anuladas
                         </button>
                     </div>
                     <div class="sort-control">
@@ -160,7 +189,7 @@
                                 <th>Riesgo Asegurado</th>
                                 <th>Vigencia</th>
                                 <th>Forma de Pago</th>
-                                <th>Renovación</th>
+                                <th>Estado / Aviso</th>
                                 <th>Acciones</th>
                             </tr>
                         </thead>
@@ -170,13 +199,101 @@
             </div>
 
             <!-- ========================================== -->
-            <!-- VISTA 2: SINIESTROS -->
+            <!-- VISTA 2: LISTADO TOTAL DE CLIENTES -->
+            <!-- ========================================== -->
+            <div id="view-clientes" class="hidden">
+                <div class="actions-header">
+                    <h2>Listado Total de Clientes</h2>
+                    <div class="action-buttons">
+                        <button class="btn-secondary btn-sm" onclick="openClienteModal()">
+                            <i class="fa-solid fa-user-plus"></i> Nuevo Cliente
+                        </button>
+                        <button class="btn-primary btn-sm" onclick="openPolizaModal()">
+                            <i class="fa-solid fa-file-circle-plus"></i> Cargar Póliza
+                        </button>
+                    </div>
+                </div>
+
+                <div class="filters-bar">
+                    <div class="search-box">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <input type="text" id="search-clientes-page" placeholder="Filtrar por nombre, apellido o DNI/CUIT...">
+                    </div>
+                    <label class="checkbox-label" style="margin:0;">
+                        <input type="checkbox" id="filter-only-incomplete-page" onchange="renderClientesPage()">
+                        <span>Solo datos faltantes</span>
+                    </label>
+                </div>
+
+                <div class="bulk-bar-inline">
+                    <div class="bulk-actions-left">
+                        <button type="button" class="btn-outline-dark btn-sm" onclick="seleccionarClientesConFaltantes()">
+                            <i class="fa-solid fa-check-double"></i> Seleccionar con datos faltantes
+                        </button>
+                        <span id="clientes-selected-count" class="muted-text">0 seleccionado(s)</span>
+                    </div>
+                    <button type="button" class="btn-danger btn-sm" onclick="eliminarClientesSeleccionados()">
+                        <i class="fa-solid fa-trash"></i> Eliminar seleccionados
+                    </button>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="policies-table">
+                        <thead>
+                            <tr>
+                                <th class="col-check">
+                                    <input type="checkbox" id="select-all-clientes-page" onchange="toggleSelectAllClientesPage(this.checked)">
+                                </th>
+                                <th>Cliente</th>
+                                <th>DNI / CUIT</th>
+                                <th>Contacto / Domicilio</th>
+                                <th>Pólizas Vigentes por Compañía</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="clientes-page-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- ========================================== -->
+            <!-- VISTA 3: COMPAÑÍAS (ESTADÍSTICAS, CÓDIGO PAS, MATERIAL Y RANKING) -->
+            <!-- ========================================== -->
+            <div id="view-companias" class="hidden">
+                <div class="actions-header">
+                    <h2>Compañías Aseguradoras</h2>
+                    <div class="action-buttons">
+                        <button class="btn-excel btn-sm" onclick="openModal('modal-masiva')">
+                            <i class="fa-solid fa-file-excel"></i> Importar Cartera
+                        </button>
+                    </div>
+                </div>
+
+                <form id="form-nueva-compania" class="filters-bar inline-form">
+                    <input type="text" id="nueva-compania-nombre" required placeholder="Nombre de la nueva compañía aseguradora...">
+                    <input type="text" id="nueva-compania-codigo" placeholder="Código de PAS (opcional)" style="max-width:210px;">
+                    <button type="submit" class="btn-primary btn-sm"><i class="fa-solid fa-plus"></i> Agregar Compañía</button>
+                </form>
+
+                <div class="companias-workspace">
+                    <div class="companias-sidebar">
+                        <h3 class="section-subtitle">Seleccioná una compañía</h3>
+                        <div id="companias-cards-list" class="companias-cards-list"></div>
+                    </div>
+                    <div id="compania-detail-panel" class="compania-detail-panel">
+                        <p class="muted-text">Seleccioná una compañía para ver su estadística de pólizas vigentes y anuladas en los últimos 30 días, código de PAS, material y notas rankeadas.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ========================================== -->
+            <!-- VISTA 4: SINIESTROS -->
             <!-- ========================================== -->
             <div id="view-siniestros" class="hidden">
                 <div class="actions-header">
                     <h2>Gestión de Siniestros</h2>
                     <div class="action-buttons">
-                        <button class="btn-primary" onclick="openSiniestroModal()">
+                        <button class="btn-primary btn-sm" onclick="openSiniestroModal()">
                             <i class="fa-solid fa-plus"></i> Nuevo Siniestro
                         </button>
                     </div>
@@ -185,7 +302,7 @@
                 <div class="filters-bar">
                     <div class="search-box">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, cliente o detalle...">
+                        <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, cliente, aviso o detalle...">
                     </div>
 
                     <div class="quick-filters">
@@ -210,9 +327,8 @@
                                 <th>N° Siniestro</th>
                                 <th>Fecha</th>
                                 <th>Cliente</th>
-                                <th>Compañía</th>
-                                <th>Póliza</th>
-                                <th>Detalle</th>
+                                <th>Compañía / Póliza</th>
+                                <th>Detalle y Aviso Programado</th>
                                 <th>Estado</th>
                                 <th>Acciones</th>
                             </tr>
@@ -226,24 +342,6 @@
         <footer class="app-footer">
             <a href="https://agenciapororo.github.io/pororo/" target="_blank" rel="noopener noreferrer">Creado por Pororó</a>
         </footer>
-    </div>
-
-    <!-- MODAL: COMPAÑÍAS ASEGURADORAS -->
-    <div id="modal-companias" class="modal hidden">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h3><i class="fa-solid fa-building"></i> Compañías Aseguradoras</h3>
-                <span class="close-btn" onclick="closeModal('modal-companias')">×</span>
-            </div>
-            <form id="form-nueva-compania" class="inline-form">
-                <input type="text" id="nueva-compania-nombre" required placeholder="Nombre de la nueva compañía...">
-                <button type="submit" class="btn-primary"><i class="fa-solid fa-plus"></i> Agregar</button>
-            </form>
-            <div id="companias-list" class="companias-list"></div>
-            <div class="modal-footer">
-                <button type="button" class="btn-primary" onclick="closeModal('modal-companias')">Cerrar</button>
-            </div>
-        </div>
     </div>
 
     <!-- MODAL: CARGA MASIVA EXCEL -->
@@ -272,7 +370,7 @@
                     <label>Seleccionar archivo Excel (.xlsx, .xls) *</label>
                     <input type="file" id="masiva-file" accept=".xlsx, .xls" required>
                 </div>
-                <div class="bien-box" style="font-size: 0.85rem; color: #475569;">
+                <div class="bien-box" style="font-size: 0.82rem; color: #475569;">
                     <p><strong>¿Qué hace la importación?</strong></p>
                     <ul style="margin-left: 1.2rem; margin-top: 0.4rem; line-height: 1.5;">
                         <li>Busca columnas de <strong>Nombre y Apellido</strong>, <strong>DNI</strong> y <strong>Domicilio</strong> para crear/actualizar clientes.</li>
@@ -281,65 +379,16 @@
                     </ul>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline" onclick="closeModal('modal-masiva')">Cancelar</button>
-                    <button type="submit" class="btn-excel"><i class="fa-solid fa-upload"></i> Importar Cartera</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-masiva')">Cancelar</button>
+                    <button type="submit" class="btn-excel btn-sm"><i class="fa-solid fa-upload"></i> Importar Cartera</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <!-- MODAL: LISTADO DE CLIENTES / DATOS FALTANTES -->
-    <div id="modal-clientes-incompletos" class="modal hidden">
-        <div class="modal-content modal-lg">
-            <div class="modal-header">
-                <h3><i class="fa-solid fa-users-gear"></i> Gestión de Clientes y Eliminación Múltiple</h3>
-                <span class="close-btn" onclick="closeModal('modal-clientes-incompletos')">×</span>
-            </div>
-            <div style="margin-bottom: 0.8rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
-                <input type="text" id="search-client-modal" placeholder="Filtrar cliente por nombre o DNI..." style="padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 6px; flex: 1;">
-                <label style="font-size: 0.85rem; display: flex; align-items: center; gap: 0.4rem; cursor: pointer;">
-                    <input type="checkbox" id="filter-only-incomplete" onchange="renderClientesListModal()">
-                    Mostrar solo con datos faltantes
-                </label>
-            </div>
-
-            <div class="bulk-bar-inline">
-                <div class="bulk-actions-left">
-                    <button type="button" class="btn-outline-dark btn-sm" onclick="seleccionarClientesConFaltantes()">
-                        <i class="fa-solid fa-check-double"></i> Seleccionar con datos faltantes
-                    </button>
-                    <span id="clientes-selected-count" class="muted-text">0 seleccionado(s)</span>
-                </div>
-                <button type="button" class="btn-danger btn-sm" onclick="eliminarClientesSeleccionados()">
-                    <i class="fa-solid fa-trash"></i> Eliminar seleccionados
-                </button>
-            </div>
-
-            <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
-                <table class="policies-table">
-                    <thead>
-                        <tr>
-                            <th class="col-check">
-                                <input type="checkbox" id="select-all-clientes" onchange="toggleSelectAllClientes(this.checked)">
-                            </th>
-                            <th>Cliente</th>
-                            <th>DNI / CUIT</th>
-                            <th>Estado / Nota</th>
-                            <th>Acción</th>
-                        </tr>
-                    </thead>
-                    <tbody id="clientes-modal-tbody"></tbody>
-                </table>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn-primary" onclick="closeModal('modal-clientes-incompletos')">Cerrar</button>
-            </div>
-        </div>
-    </div>
-
     <!-- MODAL: CARGAR / EDITAR CLIENTE -->
     <div id="modal-cliente" class="modal hidden">
-        <div class="modal-content">
+        <div class="modal-content modal-lg">
             <div class="modal-header">
                 <h3 id="modal-cliente-title"><i class="fa-solid fa-user-plus"></i> Nuevo Cliente</h3>
                 <span class="close-btn" onclick="closeModal('modal-cliente')">×</span>
@@ -372,9 +421,21 @@
                         <input type="text" id="cli-nota" placeholder="Ej: Llamar para ofrecerle nueva póliza / Mandar cupón todos los meses">
                     </div>
                 </div>
+
+                <!-- Pólizas vigentes del cliente al editar -->
+                <div id="cliente-polizas-section" class="bien-box hidden">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem; gap:0.5rem; flex-wrap:wrap;">
+                        <h4 style="margin:0;">Pólizas del Cliente por Compañía</h4>
+                        <button type="button" class="btn-primary btn-xs" id="btn-nueva-poliza-cliente">
+                            <i class="fa-solid fa-plus"></i> Nueva Póliza
+                        </button>
+                    </div>
+                    <div id="cliente-polizas-list"></div>
+                </div>
+
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline" onclick="closeModal('modal-cliente')">Cancelar</button>
-                    <button type="submit" class="btn-primary">Guardar Cliente</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-cliente')">Cancelar</button>
+                    <button type="submit" class="btn-primary btn-sm">Guardar Cliente</button>
                 </div>
             </form>
         </div>
@@ -406,7 +467,7 @@
                     </div>
                     <div class="input-group">
                         <label>Forma de Pago *</label>
-                        <select id="pol-pago" required>
+                        <select id="pol-pago" required onchange="toggleEfectivoCobranzaBox()">
                             <option value="Efectivo">Efectivo</option>
                             <option value="Débito Automático (CBU)">Débito Automático (CBU)</option>
                             <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
@@ -426,6 +487,46 @@
                     <div class="input-group">
                         <label>Fin de Vigencia *</label>
                         <input type="date" id="pol-fin" required>
+                    </div>
+
+                    <!-- Caja especial: Cobranza en Efectivo -->
+                    <div id="box-efectivo-cobranza" class="bien-box full-col hidden" style="background:#ecfdf5; border-color:#a7f3d0; margin:0.2rem 0 0.5rem;">
+                        <h4 style="color:#047857; margin-bottom:0.5rem;"><i class="fa-solid fa-money-bill-wave"></i> Gestión de Cobranza en Efectivo</h4>
+                        <div class="form-grid">
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Vencimiento de Póliza / Cuota Efectivo</label>
+                                <input type="date" id="pol-vencimiento-efectivo">
+                                <small class="muted-text">Si lo dejás vacío, toma el Fin de Vigencia.</small>
+                            </div>
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Aviso de cobranza</label>
+                                <label class="checkbox-label" style="margin-top:0.25rem;">
+                                    <input type="checkbox" id="pol-aviso-efectivo" checked>
+                                    <span>Programar aviso para el día del vencimiento</span>
+                                </label>
+                                <input type="text" id="pol-nota-cobranza" placeholder="Ej: Pasar a cobrar en efectivo / Confirmar recibo" style="margin-top:0.35rem;">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Estado de Vigencia / Anulación -->
+                    <div class="input-group full-col">
+                        <label>Estado de la Póliza</label>
+                        <div class="form-grid" style="gap:0.65rem;">
+                            <select id="pol-estado" onchange="toggleAnulacionFields()">
+                                <option value="VIGENTE">Vigente</option>
+                                <option value="ANULADA">Anulada</option>
+                            </select>
+                            <div id="anulacion-motivo-group" class="hidden">
+                                <select id="pol-motivo-anulacion">
+                                    <option value="Falta de pago">Falta de pago</option>
+                                    <option value="Pedido por el cliente">Pedido por el cliente</option>
+                                    <option value="Siniestro total">Siniestro total</option>
+                                    <option value="Otro">Otro</option>
+                                </select>
+                            </div>
+                        </div>
+                        <input type="date" id="pol-fecha-anulacion" class="hidden" style="margin-top:0.4rem;" title="Fecha de anulación">
                     </div>
 
                     <!-- Tipo de Bien Asegurado -->
@@ -517,8 +618,39 @@
                 </div>
 
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline" onclick="closeModal('modal-poliza')">Cancelar</button>
-                    <button type="submit" class="btn-primary">Guardar Póliza</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-poliza')">Cancelar</button>
+                    <button type="submit" class="btn-primary btn-sm">Guardar Póliza</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: ANULAR PÓLIZA RÁPIDO -->
+    <div id="modal-anular-poliza" class="modal hidden">
+        <div class="modal-content" style="max-width:440px;">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-ban" style="color:#dc2626;"></i> Anular Póliza</h3>
+                <span class="close-btn" onclick="closeModal('modal-anular-poliza')">×</span>
+            </div>
+            <form id="form-anular-poliza">
+                <input type="hidden" id="anular-pol-id">
+                <p id="anular-pol-resumen" style="margin-bottom:0.9rem; font-size:0.88rem;"></p>
+                <div class="input-group">
+                    <label>Motivo de anulación *</label>
+                    <select id="anular-motivo" required>
+                        <option value="Falta de pago">Falta de pago</option>
+                        <option value="Pedido por el cliente">Pedido por el cliente</option>
+                        <option value="Siniestro total">Siniestro total</option>
+                        <option value="Otro">Otro</option>
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label>Fecha de anulación *</label>
+                    <input type="date" id="anular-fecha" required>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-anular-poliza')">Cancelar</button>
+                    <button type="submit" class="btn-danger btn-sm"><i class="fa-solid fa-ban"></i> Confirmar Anulación</button>
                 </div>
             </form>
         </div>
@@ -533,9 +665,10 @@
             </div>
             <div id="detalle-body" class="detalle-content"></div>
             <div class="modal-footer">
-                <button class="btn-secondary btn-sm" id="btn-detalle-siniestro"><i class="fa-solid fa-car-burst"></i> Registrar Siniestro</button>
-                <button class="btn-outline" id="btn-detalle-editar"><i class="fa-solid fa-pen"></i> Editar Póliza</button>
-                <button class="btn-primary" onclick="closeModal('modal-detalle')">Cerrar</button>
+                <button class="btn-secondary btn-xs" id="btn-detalle-siniestro"><i class="fa-solid fa-car-burst"></i> Registrar Siniestro</button>
+                <button class="btn-danger btn-xs" id="btn-detalle-anular"><i class="fa-solid fa-ban"></i> Anular</button>
+                <button class="btn-outline btn-xs" id="btn-detalle-editar"><i class="fa-solid fa-pen"></i> Editar</button>
+                <button class="btn-primary btn-xs" onclick="closeModal('modal-detalle')">Cerrar</button>
             </div>
         </div>
     </div>
@@ -586,12 +719,31 @@
                     </div>
                     <div class="input-group full-col">
                         <label>Detalle del Siniestro</label>
-                        <textarea id="sin-detalle" rows="3" placeholder="Describa lo sucedido, daños, terceros, gestiones..."></textarea>
+                        <textarea id="sin-detalle" rows="2" placeholder="Describa lo sucedido, daños, terceros, gestiones..."></textarea>
+                    </div>
+
+                    <!-- Aviso / Nota de Seguimiento Programado -->
+                    <div class="bien-box full-col" style="background:#fffbeb; border-color:#fde68a; margin:0.2rem 0;">
+                        <h4 style="color:#b45309; margin-bottom:0.5rem;"><i class="fa-solid fa-bell"></i> Programar Aviso / Nota de Seguimiento</h4>
+                        <div class="form-grid">
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Nota de reclamo o control</label>
+                                <input type="text" id="sin-aviso-texto" placeholder="Ej: Reclamar al perito / Pedir ampliación">
+                            </div>
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Fecha del aviso</label>
+                                <input type="date" id="sin-aviso-fecha">
+                            </div>
+                        </div>
+                        <label class="checkbox-label" style="margin-top:0.5rem;">
+                            <input type="checkbox" id="sin-aviso-resuelto">
+                            <span>Marcar aviso como ya realizado</span>
+                        </label>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline" onclick="closeModal('modal-siniestro')">Cancelar</button>
-                    <button type="submit" class="btn-primary">Guardar Siniestro</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-siniestro')">Cancelar</button>
+                    <button type="submit" class="btn-primary btn-sm">Guardar Siniestro</button>
                 </div>
             </form>
         </div>
