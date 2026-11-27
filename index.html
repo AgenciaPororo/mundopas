@@ -9,6 +9,8 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <!-- Librería para leer y exportar archivos Excel (.xlsx / .xls) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- Librería para gráficos en Inicio -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -47,7 +49,10 @@
                 <span>Mundo Pas <strong>ERP</strong></span>
             </div>
             <nav class="nav-tabs">
-                <button type="button" class="nav-tab active" data-tab="polizas" onclick="switchMainTab('polizas')">
+                <button type="button" class="nav-tab active" data-tab="inicio" onclick="switchMainTab('inicio')">
+                    <i class="fa-solid fa-house"></i> Inicio
+                </button>
+                <button type="button" class="nav-tab" data-tab="polizas" onclick="switchMainTab('polizas')">
                     <i class="fa-solid fa-file-shield"></i> Pólizas
                 </button>
                 <button type="button" class="nav-tab" data-tab="clientes" onclick="switchMainTab('clientes')">
@@ -75,7 +80,7 @@
                     </button>
                     <div id="notif-dropdown" class="notif-dropdown hidden" onclick="event.stopPropagation()">
                         <div class="notif-dropdown-header">
-                            <strong>Notificaciones</strong>
+                            <strong>Notificaciones y Avisos</strong>
                             <button type="button" class="btn-outline-dark btn-xs" onclick="markAllNotifRead()">Marcar leídas</button>
                         </div>
                         <div id="notif-dropdown-list" class="notif-dropdown-list"></div>
@@ -93,68 +98,97 @@
         </header>
 
         <main class="main-content">
-            <!-- Panel de Aviso: Clientes con datos faltantes (cerrable) -->
-            <section id="incomplete-clients-panel" class="alerts-section alert-info-box hidden">
-                <div class="alert-banner-row">
-                    <div>
-                        <h3><i class="fa-solid fa-user-pen"></i> Clientes con datos faltantes (<span id="incomplete-count">0</span>)</h3>
-                        <p>Hay clientes importados o cargados a los que les falta <strong>domicilio, teléfono o correo electrónico</strong>.</p>
-                    </div>
-                    <div class="actions-cell">
-                        <button class="btn-warning btn-sm" onclick="switchMainTab('clientes'); setClientIncompleteFilter(true);">
-                            <i class="fa-solid fa-list-check"></i> Revisar y Completar
+            <!-- ========================================== -->
+            <!-- VISTA 0: INICIO (PÁGINA PRINCIPAL) -->
+            <!-- ========================================== -->
+            <div id="view-inicio">
+                <div class="actions-header">
+                    <h2>Panel de Inicio</h2>
+                    <div class="action-buttons">
+                        <button type="button" class="btn-secondary btn-sm" onclick="openClienteModal()">
+                            <i class="fa-solid fa-user-plus"></i> Cargar cliente
                         </button>
-                        <button type="button" class="btn-outline-dark btn-sm" onclick="dismissIncompleteClientsBanner()" title="Cerrar aviso">
-                            <i class="fa-solid fa-xmark"></i> Cerrar
+                        <button type="button" class="btn-primary btn-sm" onclick="openPolizaModal()">
+                            <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
                         </button>
                     </div>
                 </div>
-            </section>
 
-            <!-- Panel de Avisos de Cobranza (Efectivo - Vence hoy / programados) -->
-            <section id="cobranza-alerts-panel" class="alerts-section alert-cobranza-box hidden">
-                <div class="alert-banner-row" style="margin-bottom:0.65rem;">
-                    <h3 style="margin-bottom:0; color:#047857;"><i class="fa-solid fa-money-bill-transfer"></i> Avisos de Cobranza — Pólizas en Efectivo</h3>
-                    <button type="button" class="btn-secondary btn-sm" onclick="goToCobranzaEfectivo()">
-                        <i class="fa-solid fa-filter"></i> Filtrar efectivo en Pólizas
-                    </button>
-                </div>
-                <div id="cobranza-alerts-list" class="alerts-grid"></div>
-            </section>
+                <!-- Avisos cerrables (se pueden cerrar aquí y consultarse siempre en la campanita) -->
+                <div id="inicio-closable-notices" class="inicio-notices-stack"></div>
 
-            <!-- Panel de Avisos de Siniestros Programados -->
-            <section id="siniestros-alerts-panel" class="alerts-section alert-siniestro-box hidden">
-                <h3><i class="fa-solid fa-clipboard-list"></i> Recordatorios y Seguimiento de Siniestros</h3>
-                <div id="siniestros-alerts-list" class="alerts-grid"></div>
-            </section>
+                <!-- Recordatorios y Pedidos realizados a compañías -->
+                <section class="home-notes-grid">
+                    <div class="home-note-card home-recordatorios-box">
+                        <h3><i class="fa-solid fa-list-check"></i> Recordatorios</h3>
+                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "llamar a fulano", "ver costos de póliza tal", "pedir endoso de domicilio".</p>
+                        <div class="inline-form" style="margin-bottom:0.6rem;">
+                            <input type="text" id="home-recordatorio-input" placeholder="Escribir recordatorio...">
+                            <button type="button" class="btn-primary btn-xs" onclick="agregarRecordatorioHome()">
+                                <i class="fa-solid fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                        <div id="home-recordatorios-list"></div>
+                    </div>
 
-            <!-- Panel de Alertas de Renovación (15 días antes) -->
-            <section id="alerts-panel" class="alerts-section hidden">
-                <h3><i class="fa-solid fa-bell"></i> Avisos de Renovación (Próximos 15 días - No Automáticas)</h3>
-                <div id="alerts-list" class="alerts-grid"></div>
-            </section>
+                    <div class="home-note-card home-pedidos-box">
+                        <h3><i class="fa-solid fa-building-circle-check"></i> Pedidos realizados a compañías</h3>
+                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "pedí reintegro de grúa", "pedí cotización de grúa", etc.</p>
+                        <div class="inline-form" style="margin-bottom:0.6rem;">
+                            <input type="text" id="home-pedido-comp" placeholder="Compañía (opcional)" style="max-width:160px;">
+                            <input type="text" id="home-pedido-input" placeholder="Detalle del pedido...">
+                            <button type="button" class="btn-secondary btn-xs" onclick="agregarPedidoCompaniaHome()">
+                                <i class="fa-solid fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                        <div id="home-pedidos-list"></div>
+                    </div>
+                </section>
+
+                <!-- Gráficos de torta: Cantidad de pólizas por compañía y por riesgo -->
+                <section class="home-charts-grid" style="margin-top:1.15rem;">
+                    <div class="chart-card">
+                        <div class="chart-card-header">
+                            <h3><i class="fa-solid fa-building"></i> Pólizas por Compañía</h3>
+                            <span id="chart-total-polizas-badge" class="badge badge-info">0 pólizas</span>
+                        </div>
+                        <div class="chart-canvas-wrap">
+                            <canvas id="chart-polizas-companias"></canvas>
+                        </div>
+                        <div id="chart-companias-summary" class="chart-legend-list"></div>
+                    </div>
+
+                    <div class="chart-card">
+                        <div class="chart-card-header">
+                            <h3><i class="fa-solid fa-chart-pie"></i> Pólizas por Riesgo</h3>
+                            <span class="muted-text">Auto, ART, Vida, Hogar, etc.</span>
+                        </div>
+                        <div class="chart-canvas-wrap">
+                            <canvas id="chart-riesgos-polizas"></canvas>
+                        </div>
+                        <div id="chart-riesgos-summary" class="chart-legend-list"></div>
+                    </div>
+                </section>
+            </div>
 
             <!-- ========================================== -->
-            <!-- VISTA 1: PÓLIZAS (INICIO) -->
+            <!-- VISTA 1: PÓLIZAS -->
             <!-- ========================================== -->
-            <div id="view-polizas">
+            <div id="view-polizas" class="hidden">
                 <div class="actions-header">
                     <h2>Mis Pólizas</h2>
                     <div class="action-buttons">
-                        <button class="btn-excel btn-sm" onclick="exportPolizasExcel()">
-                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
-                        </button>
-                        <button class="btn-outline-dark btn-sm" onclick="switchMainTab('companias')">
-                            <i class="fa-solid fa-building"></i> Compañías
-                        </button>
-                        <button class="btn-excel btn-sm" onclick="openModal('modal-masiva')">
-                            <i class="fa-solid fa-file-excel"></i> Carga Masiva (Excel)
+                        <button class="btn-primary btn-sm" onclick="openPolizaModal()">
+                            <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
                         </button>
                         <button class="btn-secondary btn-sm" onclick="openClienteModal()">
-                            <i class="fa-solid fa-user-plus"></i> Cargar Cliente
+                            <i class="fa-solid fa-user-plus"></i> Cargar cliente
                         </button>
-                        <button class="btn-primary btn-sm" onclick="openPolizaModal()">
-                            <i class="fa-solid fa-file-circle-plus"></i> Cargar Póliza
+                        <button class="btn-excel btn-sm" onclick="openModal('modal-masiva')">
+                            <i class="fa-solid fa-file-excel"></i> Carga masiva pólizas (Excel)
+                        </button>
+                        <button class="btn-excel btn-sm" onclick="exportPolizasExcel()">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
                         </button>
                     </div>
                 </div>
@@ -228,34 +262,6 @@
                         <tbody id="policies-tbody"></tbody>
                     </table>
                 </div>
-
-                <!-- Sección de Inicio: Recordatorios y Pedidos realizados a Compañías -->
-                <section class="home-notes-grid" style="margin-top:1.15rem;">
-                    <div class="home-note-card home-recordatorios-box">
-                        <h3><i class="fa-solid fa-list-check"></i> Recordatorios</h3>
-                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "llamar a fulano", "ver costos de póliza tal", "pedir endoso de domicilio".</p>
-                        <div class="inline-form" style="margin-bottom:0.6rem;">
-                            <input type="text" id="home-recordatorio-input" placeholder="Escribir recordatorio...">
-                            <button type="button" class="btn-primary btn-xs" onclick="agregarRecordatorioHome()">
-                                <i class="fa-solid fa-plus"></i> Agregar
-                            </button>
-                        </div>
-                        <div id="home-recordatorios-list"></div>
-                    </div>
-
-                    <div class="home-note-card home-pedidos-box">
-                        <h3><i class="fa-solid fa-building-circle-check"></i> Pedidos realizados a compañías</h3>
-                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "pedí reintegro de grúa", "pedí cotización de grúa", etc.</p>
-                        <div class="inline-form" style="margin-bottom:0.6rem;">
-                            <input type="text" id="home-pedido-comp" placeholder="Compañía (opcional)" style="max-width:160px;">
-                            <input type="text" id="home-pedido-input" placeholder="Detalle del pedido...">
-                            <button type="button" class="btn-secondary btn-xs" onclick="agregarPedidoCompaniaHome()">
-                                <i class="fa-solid fa-plus"></i> Agregar
-                            </button>
-                        </div>
-                        <div id="home-pedidos-list"></div>
-                    </div>
-                </section>
             </div>
 
             <!-- ========================================== -->
@@ -265,14 +271,14 @@
                 <div class="actions-header">
                     <h2>Listado Total de Clientes</h2>
                     <div class="action-buttons">
-                        <button class="btn-excel btn-sm" onclick="exportClientesExcel()">
-                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
-                        </button>
                         <button class="btn-secondary btn-sm" onclick="openClienteModal()">
-                            <i class="fa-solid fa-user-plus"></i> Nuevo Cliente
+                            <i class="fa-solid fa-user-plus"></i> Cargar cliente
                         </button>
                         <button class="btn-primary btn-sm" onclick="openPolizaModal()">
-                            <i class="fa-solid fa-file-circle-plus"></i> Cargar Póliza
+                            <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
+                        </button>
+                        <button class="btn-excel btn-sm" onclick="exportClientesExcel()">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar excel
                         </button>
                     </div>
                 </div>
@@ -535,57 +541,42 @@
             <a href="https://agenciapororo.github.io/pororo/" target="_blank" rel="noopener noreferrer">Creado por Pororó</a>
         </footer>
 
-        <!-- GLOBO DE CHAT DEL BOT POLI (ROBOTITO KAWAII) -->
+        <!-- GLOBO DE CHAT DEL BOT POLI -->
         <div id="poli-widget" class="poli-widget">
             <div id="poli-chat-window" class="poli-chat-window hidden">
                 <div class="poli-chat-header">
                     <div class="poli-header-identity">
                         <div class="poli-avatar-sm" aria-hidden="true">
-                            <svg viewBox="0 0 72 72" width="38" height="38">
-                                <defs>
-                                    <linearGradient id="poliBodyGradSm" x1="0" y1="0" x2="1" y2="1">
-                                        <stop offset="0%" stop-color="#e0f2fe"/>
-                                        <stop offset="100%" stop-color="#bae6fd"/>
-                                    </linearGradient>
-                                    <linearGradient id="poliVisorGradSm" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stop-color="#1e293b"/>
-                                        <stop offset="100%" stop-color="#0f172a"/>
-                                    </linearGradient>
-                                </defs>
-                                <!-- Orejitas kawaii -->
-                                <rect x="7" y="29" width="7" height="15" rx="3.5" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
-                                <rect x="58" y="29" width="7" height="15" rx="3.5" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
-                                <!-- Antena con corazón -->
-                                <path d="M36 16 L36 8" stroke="#0369a1" stroke-width="2.5" stroke-linecap="round"/>
-                                <path d="M36 3 C33.5 0.5 29.5 2.5 30.5 6 C31.5 8.5 36 11 36 11 C36 11 40.5 8.5 41.5 6 C42.5 2.5 38.5 0.5 36 3 Z" fill="#fb7185"/>
-                                <!-- Cabeza redondeada -->
-                                <rect x="13" y="16" width="46" height="40" rx="18" fill="url(#poliBodyGradSm)" stroke="#0369a1" stroke-width="2.5"/>
-                                <!-- Visor -->
-                                <rect x="18" y="22" width="36" height="27" rx="12" fill="url(#poliVisorGradSm)"/>
-                                <!-- Ojos brillantes -->
-                                <ellipse cx="28" cy="34" rx="4.2" ry="5.2" fill="#38bdf8"/>
-                                <circle cx="26.5" cy="32" r="1.8" fill="#ffffff"/>
-                                <circle cx="29.5" cy="36" r="0.9" fill="#e0f2fe"/>
-                                <ellipse cx="44" cy="34" rx="4.2" ry="5.2" fill="#38bdf8"/>
-                                <circle cx="42.5" cy="32" r="1.8" fill="#ffffff"/>
-                                <circle cx="45.5" cy="36" r="0.9" fill="#e0f2fe"/>
-                                <!-- Mejillas rosadas -->
-                                <ellipse cx="21" cy="40" rx="3.5" ry="2" fill="#fda4af" opacity="0.85"/>
-                                <ellipse cx="51" cy="40" rx="3.5" ry="2" fill="#fda4af" opacity="0.85"/>
-                                <!-- Sonrisa gatuna/tierna -->
-                                <path d="M32 41.5 Q34 44.5 36 42 Q38 44.5 40 41.5" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round"/>
-                                <!-- Cuello y hombros -->
-                                <rect x="24" y="56" width="24" height="8" rx="4" fill="#a7f3d0" stroke="#047857" stroke-width="2.2"/>
+                            <img src="poli-avatar.jpg" alt="Poli" class="poli-avatar-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+                            <svg viewBox="0 0 80 80" width="40" height="40" style="display:none;">
+                                <circle cx="40" cy="40" r="38" fill="#5ce1e6"/>
+                                <path d="M18 32 L14 14 L30 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
+                                <path d="M62 32 L66 14 L50 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
+                                <ellipse cx="40" cy="44" rx="22" ry="19" fill="#fb923c" stroke="#1e293b" stroke-width="2.5"/>
+                                <path d="M22 48 Q40 62 58 48 Q54 61 40 62 Q26 61 22 48 Z" fill="#ffffff"/>
+                                <circle cx="32" cy="42" r="4" fill="#1e293b"/>
+                                <circle cx="48" cy="42" r="4" fill="#1e293b"/>
+                                <circle cx="30.8" cy="40.5" r="1.4" fill="#ffffff"/>
+                                <circle cx="46.8" cy="40.5" r="1.4" fill="#ffffff"/>
+                                <path d="M16 32 Q40 12 64 32" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
+                                <rect x="12" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
+                                <rect x="59" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
+                                <rect x="20" y="57" width="40" height="14" rx="3" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
                             </svg>
                         </div>
                         <div>
                             <strong>Poli</strong>
-                            <div class="poli-status-text">Asistente kawaii • Sabe todo el portal</div>
+                            <div class="poli-status-text">Busca en todo el portal</div>
                         </div>
                     </div>
-                    <button type="button" class="poli-close-btn" onclick="togglePoliChat()" title="Minimizar chat">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
+                    <div class="poli-header-actions">
+                        <button type="button" class="poli-header-btn" onclick="clearPoliChat()" title="Borrar mensajes">
+                            <i class="fa-solid fa-trash-can"></i>
+                        </button>
+                        <button type="button" class="poli-header-btn" onclick="togglePoliChat()" title="Minimizar chat">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
                 </div>
 
                 <div id="poli-chat-messages" class="poli-chat-messages"></div>
@@ -594,10 +585,13 @@
                     <button type="button" class="poli-chip" onclick="sendPoliQuick('resumen')">Resumen general</button>
                     <button type="button" class="poli-chip" onclick="sendPoliQuick('siniestros')">Siniestros activos</button>
                     <button type="button" class="poli-chip" onclick="sendPoliQuick('vencimientos')">Por vencer</button>
+                    <button type="button" class="poli-chip poli-chip-clear" onclick="clearPoliChat()">
+                        <i class="fa-solid fa-broom"></i> Borrar chat
+                    </button>
                 </div>
 
                 <form id="poli-chat-form" class="poli-chat-form" onsubmit="handlePoliSubmit(event)">
-                    <input type="text" id="poli-input" placeholder="Preguntale a Poli: notas, 0800, CUIT, siniestros, clientes..." autocomplete="off">
+                    <input type="text" id="poli-input" placeholder="Preguntale a Poli: clientes, pólizas, 0800, CUIT, siniestros..." autocomplete="off">
                     <button type="submit" class="btn-primary btn-xs" title="Enviar a Poli">
                         <i class="fa-solid fa-paper-plane"></i>
                     </button>
@@ -605,44 +599,27 @@
             </div>
 
             <button type="button" id="poli-fab" class="poli-fab" onclick="togglePoliChat()" title="Hablar con Poli">
-                <span class="poli-fab-bubble">¡Hola! Soy Poli</span>
+                <span class="poli-fab-bubble">Hola, soy Poli!</span>
                 <span class="poli-avatar-fab" aria-hidden="true">
-                    <svg viewBox="0 0 72 72" width="52" height="52">
-                        <defs>
-                            <linearGradient id="poliBodyGradFab" x1="0" y1="0" x2="1" y2="1">
-                                <stop offset="0%" stop-color="#e0f2fe"/>
-                                <stop offset="100%" stop-color="#bae6fd"/>
-                            </linearGradient>
-                            <linearGradient id="poliVisorGradFab" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stop-color="#1e293b"/>
-                                <stop offset="100%" stop-color="#0f172a"/>
-                            </linearGradient>
-                        </defs>
-                        <!-- Orejitas kawaii -->
-                        <rect x="6" y="29" width="7.5" height="16" rx="3.7" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
-                        <rect x="58.5" y="29" width="7.5" height="16" rx="3.7" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
-                        <!-- Antena con corazón -->
-                        <path d="M36 16 L36 8" stroke="#0369a1" stroke-width="2.5" stroke-linecap="round"/>
-                        <path d="M36 3 C33.5 0.5 29.5 2.5 30.5 6 C31.5 8.5 36 11 36 11 C36 11 40.5 8.5 41.5 6 C42.5 2.5 38.5 0.5 36 3 Z" fill="#fb7185"/>
-                        <!-- Cabeza redondeada -->
-                        <rect x="13" y="16" width="46" height="40" rx="18" fill="url(#poliBodyGradFab)" stroke="#0369a1" stroke-width="2.5"/>
-                        <!-- Visor -->
-                        <rect x="18" y="22" width="36" height="27" rx="12" fill="url(#poliVisorGradFab)"/>
-                        <!-- Ojos brillantes -->
-                        <ellipse cx="28" cy="34" rx="4.4" ry="5.4" fill="#38bdf8"/>
-                        <circle cx="26.4" cy="32" r="1.9" fill="#ffffff"/>
-                        <circle cx="29.6" cy="36.2" r="0.95" fill="#e0f2fe"/>
-                        <ellipse cx="44" cy="34" rx="4.4" ry="5.4" fill="#38bdf8"/>
-                        <circle cx="42.4" cy="32" r="1.9" fill="#ffffff"/>
-                        <circle cx="45.6" cy="36.2" r="0.95" fill="#e0f2fe"/>
-                        <!-- Mejillas rosadas -->
-                        <ellipse cx="21" cy="40" rx="3.6" ry="2.1" fill="#fda4af" opacity="0.88"/>
-                        <ellipse cx="51" cy="40" rx="3.6" ry="2.1" fill="#fda4af" opacity="0.88"/>
-                        <!-- Sonrisa tierna -->
-                        <path d="M32 41.5 Q34 44.5 36 42 Q38 44.5 40 41.5" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round"/>
-                        <!-- Cuello / babero -->
-                        <rect x="23" y="56" width="26" height="9" rx="4.5" fill="#a7f3d0" stroke="#047857" stroke-width="2.2"/>
-                        <circle cx="36" cy="60.5" r="1.8" fill="#047857"/>
+                    <img src="poli-avatar.jpg" alt="Poli" class="poli-fab-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
+                    <svg viewBox="0 0 80 80" width="54" height="54" style="display:none;">
+                        <circle cx="40" cy="40" r="38" fill="#5ce1e6"/>
+                        <path d="M18 32 L14 14 L30 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
+                        <path d="M62 32 L66 14 L50 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
+                        <ellipse cx="40" cy="44" rx="22" ry="19" fill="#fb923c" stroke="#1e293b" stroke-width="2.5"/>
+                        <path d="M22 48 Q40 62 58 48 Q54 61 40 62 Q26 61 22 48 Z" fill="#ffffff"/>
+                        <circle cx="32" cy="42" r="4" fill="#1e293b"/>
+                        <circle cx="48" cy="42" r="4" fill="#1e293b"/>
+                        <circle cx="30.8" cy="40.5" r="1.4" fill="#ffffff"/>
+                        <circle cx="46.8" cy="40.5" r="1.4" fill="#ffffff"/>
+                        <path d="M16 32 Q40 12 64 32" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
+                        <rect x="12" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
+                        <rect x="59" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
+                        <path d="M37 47 L43 47 L40 50 Z" fill="#1e293b"/>
+                        <path d="M35 52 Q37.5 55 40 52 Q42.5 55 45 52" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/>
+                        <rect x="18" y="56" width="44" height="15" rx="3" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
+                        <circle cx="67" cy="20" r="8" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+                        <path d="M67 24 C64 21.5 63 18.5 65 17.5 C66.2 17 67 18 67 18 C67 18 67.8 17 69 17.5 C71 18.5 70 21.5 67 24 Z" fill="#f43f5e"/>
                     </svg>
                 </span>
             </button>
@@ -731,7 +708,7 @@
                     <ul style="margin-left: 1.2rem; margin-top: 0.4rem; line-height: 1.5;">
                         <li>Busca en cualquier tipo de Excel columnas de <strong>Nombre / Apellido / Razón Social</strong>, <strong>DNI / CUIT</strong>, <strong>Domicilio</strong>, <strong>Teléfono</strong> y <strong>Mail</strong> para crear o actualizar clientes.</li>
                         <li>Luego toma esos clientes y busca <strong>Número de Póliza</strong>, <strong>Ramo / Cobertura</strong>, <strong>Patente / Riesgo</strong> y <strong>Vigencias</strong> para crear sus pólizas.</li>
-                        <li>Si faltan datos del cliente (domicilio, teléfono, mail), mostrará un aviso para completarlos.</li>
+                        <li>Si faltan datos del cliente (domicilio, teléfono, mail), enviará un aviso a la campanita para completarlos.</li>
                     </ul>
                 </div>
                 <div class="modal-footer">
@@ -839,7 +816,7 @@
             <form id="form-poliza">
                 <input type="hidden" id="pol-id">
                 <div class="form-grid">
-                    <!-- Buscador y Selección de Cliente (desplegable se cierra al seleccionar) -->
+                    <!-- Buscador y Selección de Cliente -->
                     <div class="input-group">
                         <label>Buscar Cliente por Nombre o DNI/CUIT *</label>
                         <input type="text" id="pol-cliente-search" placeholder="Escriba nombre, apellido o DNI para filtrar..." autocomplete="off" oninput="filterPolizaClienteOptions()">
