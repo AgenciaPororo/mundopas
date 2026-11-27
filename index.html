@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="styles.css">
     <!-- Iconos -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
-    <!-- Librería para leer archivos Excel (.xlsx / .xls) -->
+    <!-- Librería para leer y exportar archivos Excel (.xlsx / .xls) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -62,6 +62,9 @@
                 <button type="button" class="nav-tab" data-tab="siniestros" onclick="switchMainTab('siniestros')">
                     <i class="fa-solid fa-car-burst"></i> Siniestros <span id="siniestros-open-badge" class="nav-badge hidden">0</span>
                 </button>
+                <button type="button" class="nav-tab" data-tab="perfil" onclick="switchMainTab('perfil')">
+                    <i class="fa-solid fa-id-card"></i> Perfil
+                </button>
             </nav>
             <div class="user-info">
                 <!-- Campanita de Notificaciones -->
@@ -90,16 +93,21 @@
         </header>
 
         <main class="main-content">
-            <!-- Panel de Aviso: Clientes con datos faltantes -->
+            <!-- Panel de Aviso: Clientes con datos faltantes (cerrable) -->
             <section id="incomplete-clients-panel" class="alerts-section alert-info-box hidden">
                 <div class="alert-banner-row">
                     <div>
                         <h3><i class="fa-solid fa-user-pen"></i> Clientes con datos faltantes (<span id="incomplete-count">0</span>)</h3>
                         <p>Hay clientes importados o cargados a los que les falta <strong>domicilio, teléfono o correo electrónico</strong>.</p>
                     </div>
-                    <button class="btn-warning btn-sm" onclick="switchMainTab('clientes'); setClientIncompleteFilter(true);">
-                        <i class="fa-solid fa-list-check"></i> Revisar y Completar
-                    </button>
+                    <div class="actions-cell">
+                        <button class="btn-warning btn-sm" onclick="switchMainTab('clientes'); setClientIncompleteFilter(true);">
+                            <i class="fa-solid fa-list-check"></i> Revisar y Completar
+                        </button>
+                        <button type="button" class="btn-outline-dark btn-sm" onclick="dismissIncompleteClientsBanner()" title="Cerrar aviso">
+                            <i class="fa-solid fa-xmark"></i> Cerrar
+                        </button>
+                    </div>
                 </div>
             </section>
 
@@ -127,12 +135,15 @@
             </section>
 
             <!-- ========================================== -->
-            <!-- VISTA 1: PÓLIZAS -->
+            <!-- VISTA 1: PÓLIZAS (INICIO) -->
             <!-- ========================================== -->
             <div id="view-polizas">
                 <div class="actions-header">
                     <h2>Mis Pólizas</h2>
                     <div class="action-buttons">
+                        <button class="btn-excel btn-sm" onclick="exportPolizasExcel()">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
+                        </button>
                         <button class="btn-outline-dark btn-sm" onclick="switchMainTab('companias')">
                             <i class="fa-solid fa-building"></i> Compañías
                         </button>
@@ -165,16 +176,13 @@
                             <i class="fa-solid fa-check-circle"></i> Vigentes
                         </button>
                         <button type="button" class="chip-btn" data-quick="PROXIMAS" onclick="setQuickFilter('PROXIMAS', this)">
-                            <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer (30d)
-                        </button>
-                        <button type="button" class="chip-btn" data-quick="VENCIDAS" onclick="setQuickFilter('VENCIDAS', this)">
-                            <i class="fa-solid fa-calendar-xmark"></i> Vencidas
+                            <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer
                         </button>
                         <button type="button" class="chip-btn" data-quick="EFECTIVO" onclick="setQuickFilter('EFECTIVO', this)">
-                            <i class="fa-solid fa-money-bill-wave"></i> Cobranza Efectivo
+                            <i class="fa-solid fa-money-bill-wave"></i> Efectivo
                         </button>
-                        <button type="button" class="chip-btn" data-quick="VENCE_HOY_EFECTIVO" onclick="setQuickFilter('VENCE_HOY_EFECTIVO', this)">
-                            <i class="fa-solid fa-bell"></i> Aviso Cobranza Hoy
+                        <button type="button" class="chip-btn" data-quick="COBRANZAS_HOY" onclick="setQuickFilter('COBRANZAS_HOY', this)">
+                            <i class="fa-solid fa-bell"></i> Cobranzas hoy
                         </button>
                         <button type="button" class="chip-btn" data-quick="ANULADAS" onclick="setQuickFilter('ANULADAS', this)">
                             <i class="fa-solid fa-ban"></i> Anuladas
@@ -220,6 +228,34 @@
                         <tbody id="policies-tbody"></tbody>
                     </table>
                 </div>
+
+                <!-- Sección de Inicio: Recordatorios y Pedidos realizados a Compañías -->
+                <section class="home-notes-grid" style="margin-top:1.15rem;">
+                    <div class="home-note-card home-recordatorios-box">
+                        <h3><i class="fa-solid fa-list-check"></i> Recordatorios</h3>
+                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "llamar a fulano", "ver costos de póliza tal", "pedir endoso de domicilio".</p>
+                        <div class="inline-form" style="margin-bottom:0.6rem;">
+                            <input type="text" id="home-recordatorio-input" placeholder="Escribir recordatorio...">
+                            <button type="button" class="btn-primary btn-xs" onclick="agregarRecordatorioHome()">
+                                <i class="fa-solid fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                        <div id="home-recordatorios-list"></div>
+                    </div>
+
+                    <div class="home-note-card home-pedidos-box">
+                        <h3><i class="fa-solid fa-building-circle-check"></i> Pedidos realizados a compañías</h3>
+                        <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "pedí reintegro de grúa", "pedí cotización de grúa", etc.</p>
+                        <div class="inline-form" style="margin-bottom:0.6rem;">
+                            <input type="text" id="home-pedido-comp" placeholder="Compañía (opcional)" style="max-width:160px;">
+                            <input type="text" id="home-pedido-input" placeholder="Detalle del pedido...">
+                            <button type="button" class="btn-secondary btn-xs" onclick="agregarPedidoCompaniaHome()">
+                                <i class="fa-solid fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                        <div id="home-pedidos-list"></div>
+                    </div>
+                </section>
             </div>
 
             <!-- ========================================== -->
@@ -229,6 +265,9 @@
                 <div class="actions-header">
                     <h2>Listado Total de Clientes</h2>
                     <div class="action-buttons">
+                        <button class="btn-excel btn-sm" onclick="exportClientesExcel()">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
+                        </button>
                         <button class="btn-secondary btn-sm" onclick="openClienteModal()">
                             <i class="fa-solid fa-user-plus"></i> Nuevo Cliente
                         </button>
@@ -241,7 +280,7 @@
                 <div class="filters-bar">
                     <div class="search-box">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="search-clientes-page" placeholder="Filtrar por nombre, apellido o DNI/CUIT...">
+                        <input type="text" id="search-clientes-page" placeholder="Filtrar por nombre, apellido, razón social o DNI/CUIT...">
                     </div>
                     <label class="checkbox-label" style="margin:0;">
                         <input type="checkbox" id="filter-only-incomplete-page" onchange="renderClientesPage()">
@@ -256,8 +295,8 @@
                         </button>
                         <span id="clientes-selected-count" class="muted-text">0 seleccionado(s)</span>
                     </div>
-                    <button type="button" class="btn-danger btn-sm" onclick="eliminarClientesSeleccionados()">
-                        <i class="fa-solid fa-trash"></i> Eliminar seleccionados
+                    <button type="button" class="btn-danger btn-sm" onclick="eliminarClientesSeleccionados()" title="Eliminar seleccionados">
+                        <i class="fa-solid fa-trash"></i>
                     </button>
                 </div>
 
@@ -271,7 +310,7 @@
                                 <th>Cliente</th>
                                 <th>DNI / CUIT</th>
                                 <th>Contacto / Domicilio</th>
-                                <th>Pólizas (Vigentes / Anuladas / Vencidas)</th>
+                                <th>Póliza Vigente / Historial</th>
                                 <th>Acciones</th>
                             </tr>
                         </thead>
@@ -305,11 +344,11 @@
 
                 <div class="companias-workspace">
                     <div class="companias-sidebar">
-                        <h3 class="section-subtitle">Seleccioná una compañía</h3>
+                        <h3 class="section-subtitle">Seleccioná una compañía (A → Z)</h3>
                         <div id="companias-cards-list" class="companias-cards-list"></div>
                     </div>
                     <div id="compania-detail-panel" class="compania-detail-panel">
-                        <p class="muted-text">Seleccioná una compañía para ver su CUIT, acceso al portal PAS con usuario/contraseña ocultos, links útiles, comisiones y estadísticas.</p>
+                        <p class="muted-text">Seleccioná una compañía para ver su CUIT, 0800, acceso al portal PAS con usuario/contraseña ocultos, links útiles, comisiones y estadísticas.</p>
                     </div>
                 </div>
             </div>
@@ -321,6 +360,9 @@
                 <div class="actions-header">
                     <h2>Control de Comisiones y Facturación a Compañías</h2>
                     <div class="action-buttons">
+                        <button class="btn-excel btn-sm" onclick="exportComisionesExcel()">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
+                        </button>
                         <button class="btn-outline-dark btn-sm" onclick="switchMainTab('companias')">
                             <i class="fa-solid fa-building"></i> Ver CUITs de Compañías
                         </button>
@@ -375,7 +417,7 @@
                 <div class="filters-bar">
                     <div class="search-box">
                         <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, cliente, estado, aviso o detalle...">
+                        <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, cliente, gestión, estado o detalle...">
                     </div>
 
                     <div class="quick-filters">
@@ -410,11 +452,218 @@
                     </table>
                 </div>
             </div>
+
+            <!-- ========================================== -->
+            <!-- VISTA 6: PERFIL DEL PAS Y MI CARPETA -->
+            <!-- ========================================== -->
+            <div id="view-perfil" class="hidden">
+                <div class="actions-header">
+                    <h2>Perfil del PAS y Mi Carpeta</h2>
+                </div>
+
+                <div class="compania-detail-panel" style="margin-bottom:1rem;">
+                    <h3 class="section-subtitle"><i class="fa-solid fa-id-badge"></i> Datos del Productor Asesor de Seguros (Copiar con un clic)</h3>
+
+                    <div class="copy-row-box">
+                        <div class="copy-row-info">
+                            <span class="muted-text">Mi matrícula</span>
+                            <strong id="display-pas-matricula">-</strong>
+                        </div>
+                        <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().matricula, this)">
+                            <i class="fa-regular fa-copy"></i> Copiar
+                        </button>
+                    </div>
+
+                    <div class="copy-row-box">
+                        <div class="copy-row-info">
+                            <span class="muted-text">Mi mail profesional</span>
+                            <strong id="display-pas-mail">-</strong>
+                        </div>
+                        <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().mail, this)">
+                            <i class="fa-regular fa-copy"></i> Copiar
+                        </button>
+                    </div>
+
+                    <div class="comp-section-block" style="margin-top:0.75rem; padding-top:0.75rem;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
+                            <h4 style="margin:0;"><i class="fa-solid fa-landmark"></i> Mi CBU para comisiones</h4>
+                            <button type="button" class="btn-secondary btn-xs" onclick="agregarFilaCbuPerfil()">
+                                <i class="fa-solid fa-plus"></i> Agregar otro CBU
+                            </button>
+                        </div>
+                        <div id="pas-cbu-list"></div>
+                    </div>
+
+                    <form id="form-pas-perfil" style="margin-top:0.85rem;">
+                        <div class="form-grid">
+                            <div class="input-group">
+                                <label>Mi matrícula</label>
+                                <input type="text" id="pas-matricula-input" placeholder="Ej: Matrícula SSN N° 12345">
+                            </div>
+                            <div class="input-group">
+                                <label>Mi mail profesional</label>
+                                <input type="email" id="pas-mail-input" placeholder="Ej: pas@estudioseguros.com">
+                            </div>
+                        </div>
+                        <div style="margin-top:0.5rem;">
+                            <button type="submit" class="btn-primary btn-xs">
+                                <i class="fa-solid fa-floppy-disk"></i> Guardar datos de perfil
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Mi Carpeta -->
+                <div class="compania-detail-panel">
+                    <h3 class="section-subtitle"><i class="fa-solid fa-folder"></i> Mi carpeta (DNI, CIPAS, Matrícula, IIBB, etc.)</h3>
+                    <p class="muted-text" style="margin-bottom:0.65rem;">Subí fotos o PDFs para previsualizarlos aquí mismo y descargarlos cuando necesites.</p>
+
+                    <div class="inline-form" style="margin-bottom:0.85rem;">
+                        <input type="text" id="mi-carpeta-etiqueta" placeholder="Referencia (Ej: DNI, CIPAS, Matrícula, IIBB)..." style="max-width:260px;">
+                        <input type="file" id="mi-carpeta-file" accept="image/*,.pdf" style="font-size:0.78rem;">
+                        <button type="button" class="btn-primary btn-xs" onclick="subirArchivoMiCarpeta()">
+                            <i class="fa-solid fa-upload"></i> Subir archivo
+                        </button>
+                    </div>
+
+                    <div id="mi-carpeta-list"></div>
+                </div>
+            </div>
         </main>
 
         <footer class="app-footer">
             <a href="https://agenciapororo.github.io/pororo/" target="_blank" rel="noopener noreferrer">Creado por Pororó</a>
         </footer>
+
+        <!-- GLOBO DE CHAT DEL BOT POLI (ROBOTITO KAWAII) -->
+        <div id="poli-widget" class="poli-widget">
+            <div id="poli-chat-window" class="poli-chat-window hidden">
+                <div class="poli-chat-header">
+                    <div class="poli-header-identity">
+                        <div class="poli-avatar-sm" aria-hidden="true">
+                            <svg viewBox="0 0 72 72" width="38" height="38">
+                                <defs>
+                                    <linearGradient id="poliBodyGradSm" x1="0" y1="0" x2="1" y2="1">
+                                        <stop offset="0%" stop-color="#e0f2fe"/>
+                                        <stop offset="100%" stop-color="#bae6fd"/>
+                                    </linearGradient>
+                                    <linearGradient id="poliVisorGradSm" x1="0" y1="0" x2="0" y2="1">
+                                        <stop offset="0%" stop-color="#1e293b"/>
+                                        <stop offset="100%" stop-color="#0f172a"/>
+                                    </linearGradient>
+                                </defs>
+                                <!-- Orejitas kawaii -->
+                                <rect x="7" y="29" width="7" height="15" rx="3.5" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
+                                <rect x="58" y="29" width="7" height="15" rx="3.5" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
+                                <!-- Antena con corazón -->
+                                <path d="M36 16 L36 8" stroke="#0369a1" stroke-width="2.5" stroke-linecap="round"/>
+                                <path d="M36 3 C33.5 0.5 29.5 2.5 30.5 6 C31.5 8.5 36 11 36 11 C36 11 40.5 8.5 41.5 6 C42.5 2.5 38.5 0.5 36 3 Z" fill="#fb7185"/>
+                                <!-- Cabeza redondeada -->
+                                <rect x="13" y="16" width="46" height="40" rx="18" fill="url(#poliBodyGradSm)" stroke="#0369a1" stroke-width="2.5"/>
+                                <!-- Visor -->
+                                <rect x="18" y="22" width="36" height="27" rx="12" fill="url(#poliVisorGradSm)"/>
+                                <!-- Ojos brillantes -->
+                                <ellipse cx="28" cy="34" rx="4.2" ry="5.2" fill="#38bdf8"/>
+                                <circle cx="26.5" cy="32" r="1.8" fill="#ffffff"/>
+                                <circle cx="29.5" cy="36" r="0.9" fill="#e0f2fe"/>
+                                <ellipse cx="44" cy="34" rx="4.2" ry="5.2" fill="#38bdf8"/>
+                                <circle cx="42.5" cy="32" r="1.8" fill="#ffffff"/>
+                                <circle cx="45.5" cy="36" r="0.9" fill="#e0f2fe"/>
+                                <!-- Mejillas rosadas -->
+                                <ellipse cx="21" cy="40" rx="3.5" ry="2" fill="#fda4af" opacity="0.85"/>
+                                <ellipse cx="51" cy="40" rx="3.5" ry="2" fill="#fda4af" opacity="0.85"/>
+                                <!-- Sonrisa gatuna/tierna -->
+                                <path d="M32 41.5 Q34 44.5 36 42 Q38 44.5 40 41.5" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round"/>
+                                <!-- Cuello y hombros -->
+                                <rect x="24" y="56" width="24" height="8" rx="4" fill="#a7f3d0" stroke="#047857" stroke-width="2.2"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <strong>Poli</strong>
+                            <div class="poli-status-text">Asistente kawaii • Sabe todo el portal</div>
+                        </div>
+                    </div>
+                    <button type="button" class="poli-close-btn" onclick="togglePoliChat()" title="Minimizar chat">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div id="poli-chat-messages" class="poli-chat-messages"></div>
+
+                <div class="poli-quick-prompts">
+                    <button type="button" class="poli-chip" onclick="sendPoliQuick('resumen')">Resumen general</button>
+                    <button type="button" class="poli-chip" onclick="sendPoliQuick('siniestros')">Siniestros activos</button>
+                    <button type="button" class="poli-chip" onclick="sendPoliQuick('vencimientos')">Por vencer</button>
+                </div>
+
+                <form id="poli-chat-form" class="poli-chat-form" onsubmit="handlePoliSubmit(event)">
+                    <input type="text" id="poli-input" placeholder="Preguntale a Poli: notas, 0800, CUIT, siniestros, clientes..." autocomplete="off">
+                    <button type="submit" class="btn-primary btn-xs" title="Enviar a Poli">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </div>
+
+            <button type="button" id="poli-fab" class="poli-fab" onclick="togglePoliChat()" title="Hablar con Poli">
+                <span class="poli-fab-bubble">¡Hola! Soy Poli</span>
+                <span class="poli-avatar-fab" aria-hidden="true">
+                    <svg viewBox="0 0 72 72" width="52" height="52">
+                        <defs>
+                            <linearGradient id="poliBodyGradFab" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0%" stop-color="#e0f2fe"/>
+                                <stop offset="100%" stop-color="#bae6fd"/>
+                            </linearGradient>
+                            <linearGradient id="poliVisorGradFab" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stop-color="#1e293b"/>
+                                <stop offset="100%" stop-color="#0f172a"/>
+                            </linearGradient>
+                        </defs>
+                        <!-- Orejitas kawaii -->
+                        <rect x="6" y="29" width="7.5" height="16" rx="3.7" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
+                        <rect x="58.5" y="29" width="7.5" height="16" rx="3.7" fill="#7dd3fc" stroke="#0369a1" stroke-width="2.2"/>
+                        <!-- Antena con corazón -->
+                        <path d="M36 16 L36 8" stroke="#0369a1" stroke-width="2.5" stroke-linecap="round"/>
+                        <path d="M36 3 C33.5 0.5 29.5 2.5 30.5 6 C31.5 8.5 36 11 36 11 C36 11 40.5 8.5 41.5 6 C42.5 2.5 38.5 0.5 36 3 Z" fill="#fb7185"/>
+                        <!-- Cabeza redondeada -->
+                        <rect x="13" y="16" width="46" height="40" rx="18" fill="url(#poliBodyGradFab)" stroke="#0369a1" stroke-width="2.5"/>
+                        <!-- Visor -->
+                        <rect x="18" y="22" width="36" height="27" rx="12" fill="url(#poliVisorGradFab)"/>
+                        <!-- Ojos brillantes -->
+                        <ellipse cx="28" cy="34" rx="4.4" ry="5.4" fill="#38bdf8"/>
+                        <circle cx="26.4" cy="32" r="1.9" fill="#ffffff"/>
+                        <circle cx="29.6" cy="36.2" r="0.95" fill="#e0f2fe"/>
+                        <ellipse cx="44" cy="34" rx="4.4" ry="5.4" fill="#38bdf8"/>
+                        <circle cx="42.4" cy="32" r="1.9" fill="#ffffff"/>
+                        <circle cx="45.6" cy="36.2" r="0.95" fill="#e0f2fe"/>
+                        <!-- Mejillas rosadas -->
+                        <ellipse cx="21" cy="40" rx="3.6" ry="2.1" fill="#fda4af" opacity="0.88"/>
+                        <ellipse cx="51" cy="40" rx="3.6" ry="2.1" fill="#fda4af" opacity="0.88"/>
+                        <!-- Sonrisa tierna -->
+                        <path d="M32 41.5 Q34 44.5 36 42 Q38 44.5 40 41.5" fill="none" stroke="#f472b6" stroke-width="2.2" stroke-linecap="round"/>
+                        <!-- Cuello / babero -->
+                        <rect x="23" y="56" width="26" height="9" rx="4.5" fill="#a7f3d0" stroke="#047857" stroke-width="2.2"/>
+                        <circle cx="36" cy="60.5" r="1.8" fill="#047857"/>
+                    </svg>
+                </span>
+            </button>
+        </div>
+    </div>
+
+    <!-- MODAL: VER HISTORIAL DE SINIESTRO (DESDE EL OJITO) -->
+    <div id="modal-historial-siniestro" class="modal hidden">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3 id="historial-siniestro-titulo"><i class="fa-solid fa-eye"></i> Historial del Siniestro</h3>
+                <span class="close-btn" onclick="closeModal('modal-historial-siniestro')">×</span>
+            </div>
+            <div id="historial-siniestro-body" class="detalle-content"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn-outline-dark btn-xs" id="btn-historial-editar-sin">
+                    <i class="fa-solid fa-pen"></i> Editar siniestro
+                </button>
+                <button type="button" class="btn-primary btn-sm" onclick="closeModal('modal-historial-siniestro')">Cerrar</button>
+            </div>
+        </div>
     </div>
 
     <!-- MODAL: TODAS LAS NOTIFICACIONES -->
@@ -428,7 +677,7 @@
                 <span id="notif-total-counter" class="muted-text">0 notificación(es) registrada(s)</span>
                 <div class="actions-cell">
                     <button type="button" class="btn-outline-dark btn-xs" onclick="markAllNotifRead(); renderAllNotificationsModal();">Marcar todas como leídas</button>
-                    <button type="button" class="btn-outline btn-xs" style="color:#ef4444; border-color:#fecaca;" onclick="clearNotifHistory()">Limpiar historial</button>
+                    <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="clearNotifHistory()">Limpiar historial</button>
                 </div>
             </div>
             <div class="table-responsive">
@@ -480,8 +729,8 @@
                 <div class="bien-box" style="font-size: 0.82rem; color: #475569;">
                     <p><strong>¿Qué hace la importación?</strong></p>
                     <ul style="margin-left: 1.2rem; margin-top: 0.4rem; line-height: 1.5;">
-                        <li>Busca columnas de <strong>Nombre y Apellido</strong>, <strong>DNI</strong> y <strong>Domicilio</strong> para crear/actualizar clientes.</li>
-                        <li>Busca <strong>Nombre y Apellido</strong>, <strong>Número de Póliza</strong> y <strong>datos del riesgo</strong> para cargar cada póliza.</li>
+                        <li>Busca en cualquier tipo de Excel columnas de <strong>Nombre / Apellido / Razón Social</strong>, <strong>DNI / CUIT</strong>, <strong>Domicilio</strong>, <strong>Teléfono</strong> y <strong>Mail</strong> para crear o actualizar clientes.</li>
+                        <li>Luego toma esos clientes y busca <strong>Número de Póliza</strong>, <strong>Ramo / Cobertura</strong>, <strong>Patente / Riesgo</strong> y <strong>Vigencias</strong> para crear sus pólizas.</li>
                         <li>Si faltan datos del cliente (domicilio, teléfono, mail), mostrará un aviso para completarlos.</li>
                     </ul>
                 </div>
@@ -493,7 +742,7 @@
         </div>
     </div>
 
-    <!-- MODAL: CARGAR / EDITAR CLIENTE -->
+    <!-- MODAL: CARGAR / EDITAR CLIENTE (PERSONA O EMPRESA) -->
     <div id="modal-cliente" class="modal hidden">
         <div class="modal-content modal-lg">
             <div class="modal-header">
@@ -503,14 +752,46 @@
             <form id="form-cliente">
                 <input type="hidden" id="cli-id">
                 <div class="form-grid">
-                    <div class="input-group">
-                        <label>Nombre y Apellido / Razón Social *</label>
-                        <input type="text" id="cli-nombre" required placeholder="Ej: Juan Pérez">
+                    <div class="input-group full-col">
+                        <label>Tipo de Cliente *</label>
+                        <select id="cli-tipo" onchange="toggleClienteTipoFields()">
+                            <option value="PERSONA">Persona (Nombre y Apellido → APELLIDO, NOMBRE)</option>
+                            <option value="EMPRESA">Empresa (CUIT y Razón Social → RAZÓN SOCIAL)</option>
+                        </select>
                     </div>
-                    <div class="input-group">
-                        <label>DNI / CUIT *</label>
-                        <input type="text" id="cli-dni" required placeholder="Ej: 30123456">
+
+                    <!-- Campos Persona -->
+                    <div id="cli-persona-fields" class="full-col">
+                        <div class="form-grid">
+                            <div class="input-group">
+                                <label>Apellido *</label>
+                                <input type="text" id="cli-apellido" placeholder="Ej: Pérez">
+                            </div>
+                            <div class="input-group">
+                                <label>Nombre *</label>
+                                <input type="text" id="cli-primer-nombre" placeholder="Ej: Juan">
+                            </div>
+                            <div class="input-group full-col">
+                                <label>DNI / CUIT *</label>
+                                <input type="text" id="cli-dni" placeholder="Ej: 30123456">
+                            </div>
+                        </div>
                     </div>
+
+                    <!-- Campos Empresa -->
+                    <div id="cli-empresa-fields" class="full-col hidden">
+                        <div class="form-grid">
+                            <div class="input-group">
+                                <label>Razón Social *</label>
+                                <input type="text" id="cli-razon-social" placeholder="Ej: Transporte del Sur S.R.L.">
+                            </div>
+                            <div class="input-group">
+                                <label>CUIT *</label>
+                                <input type="text" id="cli-cuit" placeholder="Ej: 30-71234567-9">
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="input-group">
                         <label>Domicilio</label>
                         <input type="text" id="cli-domicilio" placeholder="Calle, Número, Localidad">
@@ -532,7 +813,7 @@
                 <!-- Pólizas vigentes, anuladas y vencidas del cliente al editar -->
                 <div id="cliente-polizas-section" class="bien-box hidden">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem; gap:0.5rem; flex-wrap:wrap;">
-                        <h4 style="margin:0;">Historial y Pólizas del Cliente (Vigentes, Anuladas y Vencidas)</h4>
+                        <h4 style="margin:0;">Pólizas del Cliente (Vigentes, Vencidas y Anuladas)</h4>
                         <button type="button" class="btn-primary btn-xs" id="btn-nueva-poliza-cliente">
                             <i class="fa-solid fa-plus"></i> Nueva Póliza
                         </button>
@@ -558,14 +839,14 @@
             <form id="form-poliza">
                 <input type="hidden" id="pol-id">
                 <div class="form-grid">
-                    <!-- Buscador y Selección de Cliente (oculto hasta escribir nombre o DNI) -->
+                    <!-- Buscador y Selección de Cliente (desplegable se cierra al seleccionar) -->
                     <div class="input-group">
                         <label>Buscar Cliente por Nombre o DNI/CUIT *</label>
                         <input type="text" id="pol-cliente-search" placeholder="Escriba nombre, apellido o DNI para filtrar..." autocomplete="off" oninput="filterPolizaClienteOptions()">
-                        <select id="pol-cliente" size="4" class="client-picker-select hidden" onchange="syncClienteSearchFromSelect()">
+                        <select id="pol-cliente" size="4" class="client-picker-select hidden" onchange="onSelectPolizaCliente()">
                             <option value="">Seleccione un cliente...</option>
                         </select>
-                        <small id="pol-cliente-hint" class="muted-text">Escriba al menos 1 carácter en nombre o DNI para mostrar coincidencias.</small>
+                        <small id="pol-cliente-hint" class="muted-text">Escriba nombre o DNI/CUIT para mostrar coincidencias.</small>
                     </div>
 
                     <div class="input-group">
@@ -668,7 +949,7 @@
                     </div>
                 </div>
 
-                <!-- Campos Dinámicos: VEHÍCULO (Automotor / Motovehículo / Flota) -->
+                <!-- Campos Dinámicos: VEHÍCULO -->
                 <div id="fields-vehiculo" class="bien-box">
                     <h4>Datos del Vehículo / Flota</h4>
                     <div class="form-grid">
@@ -727,7 +1008,7 @@
                     </div>
                 </div>
 
-                <!-- Archivos Adjuntos de la Póliza (Fotos del auto, factura de bici, etc.) -->
+                <!-- Archivos Adjuntos de la Póliza -->
                 <div class="bien-box">
                     <h4><i class="fa-solid fa-paperclip"></i> Adjuntos de la Póliza (Fotos del auto, factura de bici, etc.)</h4>
                     <div class="inline-form">
@@ -813,24 +1094,32 @@
             <form id="form-siniestro">
                 <input type="hidden" id="sin-id">
                 <div class="form-grid">
+                    <!-- Buscador de cliente por DNI o Nombre como en Pólizas -->
                     <div class="input-group">
-                        <label>Cliente *</label>
-                        <select id="sin-cliente" required onchange="onSiniestroClienteChange()">
+                        <label>Buscar Cliente por Nombre o DNI/CUIT *</label>
+                        <input type="text" id="sin-cliente-search" placeholder="Escriba nombre o DNI para filtrar..." autocomplete="off" oninput="filterSiniestroClienteOptions()">
+                        <select id="sin-cliente" size="4" class="client-picker-select hidden" onchange="onSelectSiniestroCliente()">
                             <option value="">Seleccione un cliente...</option>
                         </select>
+                        <small id="sin-cliente-hint" class="muted-text">Escriba nombre o DNI/CUIT para mostrar coincidencias.</small>
                     </div>
+
                     <div class="input-group">
                         <label>Compañía Aseguradora *</label>
                         <select id="sin-compania" required onchange="onSiniestroCompaniaChange()">
                             <option value="">Seleccione compañía...</option>
                         </select>
                     </div>
+
+                    <!-- Pólizas vigentes asociadas del cliente -->
                     <div class="input-group full-col">
-                        <label>Póliza *</label>
+                        <label>Póliza Vigente Asociada *</label>
                         <select id="sin-poliza" required>
-                            <option value="">Seleccione una póliza...</option>
+                            <option value="">Seleccione primero un cliente...</option>
                         </select>
+                        <small class="muted-text">Solo se muestran las pólizas vigentes asociadas al cliente seleccionado.</small>
                     </div>
+
                     <div class="input-group">
                         <label>Número de Siniestro *</label>
                         <input type="text" id="sin-numero" required placeholder="Ej: SIN-984512">
@@ -852,11 +1141,24 @@
                         </select>
                     </div>
                     <div class="input-group full-col">
-                        <label>Detalle del Siniestro</label>
-                        <textarea id="sin-detalle" rows="2" placeholder="Describa lo sucedido, daños, terceros, gestiones..."></textarea>
+                        <label>Detalle / Relato Inicial del Siniestro</label>
+                        <textarea id="sin-detalle" rows="2" placeholder="Describa lo sucedido, relato del hecho, daños, terceros..."></textarea>
                     </div>
 
-                    <!-- Documentación del Siniestro (Denuncia, Fotos, etc.) -->
+                    <!-- Historial y Carga de Gestiones con Fecha y Hora -->
+                    <div class="bien-box full-col" style="background:#f0f9ff; border-color:#bae6fd; margin:0.2rem 0;">
+                        <h4 style="color:#0369a1; margin-bottom:0.5rem;"><i class="fa-solid fa-timeline"></i> Historial de Gestiones del Siniestro</h4>
+                        <div class="inline-form" style="margin-bottom:0.55rem;">
+                            <input type="text" id="sin-nueva-gestion-texto" placeholder='Ej: "Reclamé pago", "Consulté con perito", "Le pido al cliente"...'>
+                            <input type="datetime-local" id="sin-nueva-gestion-fechahora" style="max-width:210px;" title="Fecha y hora de la gestión (opcional, toma la actual si se deja vacío)">
+                            <button type="button" class="btn-primary btn-xs" onclick="agregarGestionSiniestroTemp()">
+                                <i class="fa-solid fa-plus"></i> Agregar gestión
+                            </button>
+                        </div>
+                        <div id="sin-gestiones-list" class="gestiones-timeline"></div>
+                    </div>
+
+                    <!-- Documentación del Siniestro -->
                     <div class="bien-box full-col" style="background:#f8fafc; border-color:#cbd5e1; margin:0.2rem 0;">
                         <h4 style="margin-bottom:0.5rem;"><i class="fa-solid fa-folder-plus"></i> Documentación del Siniestro (Denuncia, Fotos, etc.)</h4>
                         <div class="inline-form">
@@ -892,6 +1194,23 @@
                     <button type="submit" class="btn-primary btn-sm">Guardar Siniestro</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- MODAL: PREVISUALIZAR ARCHIVO (MATERIAL DE COMPAÑÍA / MI CARPETA) -->
+    <div id="modal-preview-archivo" class="modal hidden">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3 id="preview-archivo-titulo"><i class="fa-solid fa-eye"></i> Vista previa de archivo</h3>
+                <span class="close-btn" onclick="closeModal('modal-preview-archivo')">×</span>
+            </div>
+            <div id="preview-archivo-body" class="preview-stage"></div>
+            <div class="modal-footer">
+                <a id="preview-archivo-download" class="btn-primary btn-xs" style="text-decoration:none;" download>
+                    <i class="fa-solid fa-download"></i> Descargar
+                </a>
+                <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-preview-archivo')">Cerrar</button>
+            </div>
         </div>
     </div>
 
