@@ -102,6 +102,10 @@
                         <i class="fa-solid fa-car-burst"></i> <span>Siniestros</span>
                         <span id="siniestros-open-badge" class="nav-badge hidden">0</span>
                     </button>
+                    <button type="button" class="nav-tab" data-tab="agenda" onclick="switchMainTab('agenda')">
+                        <i class="fa-solid fa-calendar-days"></i> <span>Agenda</span>
+                        <span id="agenda-today-badge" class="nav-badge hidden">0</span>
+                    </button>
                     <button type="button" class="nav-tab" data-tab="perfil" onclick="switchMainTab('perfil')">
                         <i class="fa-solid fa-id-card"></i> <span>Perfil</span>
                     </button>
@@ -127,7 +131,7 @@
                             </div>
                         </div>
 
-                        <!-- Avisos cerrables -->
+                        <!-- Avisos cerrables (incluye eventos de agenda de hoy) -->
                         <div id="inicio-closable-notices" class="inicio-notices-stack"></div>
 
                         <!-- Recordatorios y Pedidos realizados a compañías -->
@@ -262,14 +266,14 @@
 
                                 <div class="filter-field">
                                     <label for="filter-pol-ramo">Ramo</label>
-                                    <select id="filter-pol-ramo" onchange="renderPolizas()">
+                                    <select id="filter-pol-ramo" onchange="onPolizaFilterChange()">
                                         <option value="TODOS">Todos</option>
                                     </select>
                                 </div>
 
                                 <div class="filter-field">
                                     <label for="filter-pol-estado">Estado de póliza</label>
-                                    <select id="filter-pol-estado" onchange="renderPolizas()">
+                                    <select id="filter-pol-estado" onchange="onPolizaFilterChange()">
                                         <option value="TODOS">Todos</option>
                                         <option value="VIGENTE">Vigente</option>
                                         <option value="VENCIDA">Vencida</option>
@@ -279,7 +283,7 @@
 
                                 <div class="filter-field filter-field-check">
                                     <label class="efectivo-filter-box" title="Filtrar solo pólizas con forma de pago en efectivo">
-                                        <input type="checkbox" id="filter-pol-efectivo" onchange="renderPolizas()">
+                                        <input type="checkbox" id="filter-pol-efectivo" onchange="onPolizaFilterChange()">
                                         <span><i class="fa-solid fa-money-bill-wave"></i> Efectivo</span>
                                     </label>
                                 </div>
@@ -302,8 +306,16 @@
                                     </button>
                                 </div>
                                 <div class="sort-control">
+                                    <label for="page-size-polizas"><i class="fa-solid fa-table-list"></i> Por página:</label>
+                                    <select id="page-size-polizas" onchange="onPolizaPageSizeChange()">
+                                        <option value="10" selected>10</option>
+                                        <option value="50">50</option>
+                                        <option value="100">100</option>
+                                    </select>
+                                </div>
+                                <div class="sort-control">
                                     <label for="sort-polizas"><i class="fa-solid fa-arrow-down-a-z"></i> Orden:</label>
-                                    <select id="sort-polizas" onchange="renderPolizas()">
+                                    <select id="sort-polizas" onchange="onPolizaFilterChange()">
                                         <option value="DEFAULT">Predeterminado</option>
                                         <option value="ALFABETICO_ASC">Alfabético (A → Z por asegurado)</option>
                                         <option value="ALFABETICO_DESC">Alfabético (Z → A por asegurado)</option>
@@ -327,7 +339,7 @@
                                 <thead>
                                     <tr>
                                         <th class="col-check">
-                                            <input type="checkbox" id="select-all-polizas" onchange="toggleSelectAllPolizas(this.checked)" title="Seleccionar todas las visibles">
+                                            <input type="checkbox" id="select-all-polizas" onchange="toggleSelectAllPolizas(this.checked)" title="Seleccionar todas las de la página">
                                         </th>
                                         <th>Póliza</th>
                                         <th>Asegurado</th>
@@ -342,6 +354,7 @@
                                 <tbody id="policies-tbody"></tbody>
                             </table>
                         </div>
+                        <div id="polizas-pagination-bar" class="pagination-bar"></div>
                     </div>
 
                     <!-- ========================================== -->
@@ -369,9 +382,17 @@
                                 <input type="text" id="search-clientes-page" placeholder="Filtrar asegurado por nombre, apellido, razón social o DNI/CUIT...">
                             </div>
                             <label class="checkbox-label" style="margin:0;">
-                                <input type="checkbox" id="filter-only-incomplete-page" onchange="renderClientesPage()">
+                                <input type="checkbox" id="filter-only-incomplete-page" onchange="onClienteFilterChange()">
                                 <span>Solo datos faltantes</span>
                             </label>
+                            <div class="sort-control">
+                                <label for="page-size-clientes"><i class="fa-solid fa-table-list"></i> Por página:</label>
+                                <select id="page-size-clientes" onchange="onClientePageSizeChange()">
+                                    <option value="10" selected>10</option>
+                                    <option value="50">50</option>
+                                    <option value="100">100</option>
+                                </select>
+                            </div>
                         </div>
 
                         <div class="bulk-bar-inline">
@@ -403,6 +424,7 @@
                                 <tbody id="clientes-page-tbody"></tbody>
                             </table>
                         </div>
+                        <div id="clientes-pagination-bar" class="pagination-bar"></div>
                     </div>
 
                     <!-- ========================================== -->
@@ -518,7 +540,7 @@
 
                             <div id="siniestro-gestion-sort-wrap" class="sort-control hidden">
                                 <label for="sort-siniestros-gestion"><i class="fa-solid fa-clock-rotate-left"></i> Antigüedad:</label>
-                                <select id="sort-siniestros-gestion" onchange="renderSiniestros()">
+                                <select id="sort-siniestros-gestion" onchange="onSiniestroFilterChange()">
                                     <option value="ANTIGUO_ASC">Más antiguo al más nuevo</option>
                                     <option value="NUEVO_DESC">Más nuevo al más antiguo</option>
                                 </select>
@@ -526,8 +548,17 @@
 
                             <div class="sort-control">
                                 <label for="filter-siniestro-compania"><i class="fa-solid fa-building"></i> Compañía:</label>
-                                <select id="filter-siniestro-compania" onchange="renderSiniestros()">
+                                <select id="filter-siniestro-compania" onchange="onSiniestroFilterChange()">
                                     <option value="TODAS">Todas las compañías</option>
+                                </select>
+                            </div>
+
+                            <div class="sort-control">
+                                <label for="page-size-siniestros"><i class="fa-solid fa-table-list"></i> Por página:</label>
+                                <select id="page-size-siniestros" onchange="onSiniestroPageSizeChange()">
+                                    <option value="10" selected>10</option>
+                                    <option value="50">50</option>
+                                    <option value="100">100</option>
                                 </select>
                             </div>
                         </div>
@@ -547,6 +578,74 @@
                                 </thead>
                                 <tbody id="siniestros-tbody"></tbody>
                             </table>
+                        </div>
+                        <div id="siniestros-pagination-bar" class="pagination-bar"></div>
+                    </div>
+
+                    <!-- ========================================== -->
+                    <!-- VISTA 5B: AGENDA (CALENDARIO GRANDE + EVENTOS) -->
+                    <!-- ========================================== -->
+                    <div id="view-agenda" class="hidden">
+                        <div class="actions-header">
+                            <h2><i class="fa-solid fa-calendar-days"></i> Agenda y Calendario</h2>
+                            <div class="action-buttons">
+                                <button type="button" class="btn-outline-dark btn-sm" onclick="agendaGoToday()">
+                                    <i class="fa-solid fa-calendar-day"></i> Ir a hoy
+                                </button>
+                                <button type="button" class="btn-primary btn-sm" onclick="openAgendaEventModal()">
+                                    <i class="fa-solid fa-plus"></i> Nuevo evento
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="agenda-workspace">
+                            <div class="agenda-calendar-card">
+                                <div class="agenda-cal-header">
+                                    <div class="actions-cell">
+                                        <button type="button" class="btn-outline-dark btn-xs" onclick="agendaPrevMonth()" title="Mes anterior">
+                                            <i class="fa-solid fa-chevron-left"></i>
+                                        </button>
+                                        <button type="button" class="btn-outline-dark btn-xs" onclick="agendaNextMonth()" title="Mes siguiente">
+                                            <i class="fa-solid fa-chevron-right"></i>
+                                        </button>
+                                    </div>
+                                    <h3 id="agenda-month-title" class="agenda-month-title">Mes Año</h3>
+                                    <span id="agenda-today-summary-pill" class="cartera-pill">0 eventos hoy</span>
+                                </div>
+
+                                <div class="agenda-weekdays-grid">
+                                    <div>Lun</div>
+                                    <div>Mar</div>
+                                    <div>Mié</div>
+                                    <div>Jue</div>
+                                    <div>Vie</div>
+                                    <div>Sáb</div>
+                                    <div>Dom</div>
+                                </div>
+
+                                <div id="agenda-calendar-grid" class="agenda-days-grid"></div>
+                            </div>
+
+                            <aside class="agenda-side-panel">
+                                <div class="compania-detail-panel" style="margin-bottom:0.9rem;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.65rem;">
+                                        <h3 class="section-subtitle" style="margin:0;">
+                                            <i class="fa-regular fa-calendar-check"></i> Día seleccionado: <span id="agenda-selected-date-label">-</span>
+                                        </h3>
+                                        <button type="button" class="btn-primary btn-xs" onclick="openAgendaEventModal(agendaSelectedDate)">
+                                            <i class="fa-solid fa-plus"></i> Agregar
+                                        </button>
+                                    </div>
+                                    <div id="agenda-selected-day-events"></div>
+                                </div>
+
+                                <div class="compania-detail-panel">
+                                    <h3 class="section-subtitle">
+                                        <i class="fa-solid fa-bell"></i> Eventos de hoy / Próximos
+                                    </h3>
+                                    <div id="agenda-upcoming-events"></div>
+                                </div>
+                            </aside>
                         </div>
                     </div>
 
@@ -762,6 +861,54 @@
         </div>
     </div>
 
+    <!-- MODAL: NUEVO / EDITAR EVENTO DE AGENDA -->
+    <div id="modal-agenda-evento" class="modal hidden">
+        <div class="modal-content" style="max-width:480px;">
+            <div class="modal-header">
+                <h3 id="modal-agenda-title"><i class="fa-solid fa-calendar-plus"></i> Nuevo Evento en Agenda</h3>
+                <span class="close-btn" onclick="closeModal('modal-agenda-evento')">×</span>
+            </div>
+            <form id="form-agenda-evento">
+                <input type="hidden" id="ag-ev-id">
+                <div class="form-grid">
+                    <div class="input-group">
+                        <label>Fecha *</label>
+                        <input type="date" id="ag-ev-fecha" required>
+                    </div>
+                    <div class="input-group">
+                        <label>Hora (opcional)</label>
+                        <input type="time" id="ag-ev-hora">
+                    </div>
+                    <div class="input-group full-col">
+                        <label>Tipo de evento</label>
+                        <select id="ag-ev-tipo">
+                            <option value="Reunión">Reunión</option>
+                            <option value="Fecha importante">Fecha importante</option>
+                            <option value="Llamado / Seguimiento">Llamado / Seguimiento</option>
+                            <option value="Trámite / Vencimiento">Trámite / Vencimiento</option>
+                        </select>
+                    </div>
+                    <div class="input-group full-col">
+                        <label>Título / Evento *</label>
+                        <input type="text" id="ag-ev-titulo" required placeholder="Ej: Reunión con asegurado / Cierre de caja / Vencimiento de matrícula">
+                    </div>
+                    <div class="input-group full-col">
+                        <label>Enlace de reunión / Hipervínculo (Meet, Zoom, etc.)</label>
+                        <input type="text" id="ag-ev-link" placeholder="Ej: https://meet.google.com/... o https://zoom.us/j/...">
+                    </div>
+                    <div class="input-group full-col">
+                        <label>Notas / Detalles</label>
+                        <textarea id="ag-ev-notas" rows="2" placeholder="Detalles adicionales, lugar, teléfono, etc."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-agenda-evento')">Cancelar</button>
+                    <button type="submit" class="btn-primary btn-sm"><i class="fa-solid fa-check"></i> Guardar evento</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- MODAL: VER HISTORIAL DE SINIESTRO (DESDE EL OJITO) -->
     <div id="modal-historial-siniestro" class="modal hidden">
         <div class="modal-content modal-lg">
@@ -842,9 +989,9 @@
                 <div class="bien-box" style="font-size: 0.82rem; color: #334155;">
                     <p><strong>¿Qué hace la importación?</strong></p>
                     <ul style="margin-left: 1.2rem; margin-top: 0.4rem; line-height: 1.5;">
-                        <li>Busca en cualquier Excel columnas de <strong>Nombre y Apellido / Razón Social / Asegurado</strong>, <strong>DNI / CUIT</strong>, <strong>Domicilio</strong>, <strong>Mail</strong> y <strong>Teléfono</strong> para crear o actualizar clientes (si falta algún dato, queda marcado como <strong>incompleto</strong>).</li>
-                        <li>Reconoce el <strong>ramo</strong> de la póliza y la crea asociada al cliente.</li>
-                        <li>Si es <strong>Automotor</strong>, <strong>Motovehículo</strong> o <strong>Flota</strong>, carga <strong>marca, modelo, año, patente, motor, chasis y cobertura</strong> al crear la póliza.</li>
+                        <li>Transforma internamente cualquier archivo subido a la estructura estándar de <strong>pólizas</strong> para procesar siempre los mismos campos.</li>
+                        <li>Busca <strong>DNI / CUIT</strong>, <strong>Nombre y Apellido / Denominación</strong>, <strong>Mail</strong>, <strong>Teléfono</strong> y <strong>Domicilio</strong> para crear o actualizar el cliente.</li>
+                        <li>Crea automáticamente la póliza con <strong>número de póliza</strong>, <strong>ramo</strong> y, si es <strong>Automotor / Motovehículo / Flota</strong>, agrega <strong>patente, motor y chasis</strong> (además de marca, modelo, año y cobertura si vienen en el archivo).</li>
                     </ul>
                 </div>
                 <div class="modal-footer">

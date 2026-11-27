@@ -205,6 +205,15 @@ button {
     background-color: var(--secondary-dark);
 }
 
+.btn-neutral-send {
+    background-color: #64748b;
+    color: #ffffff;
+}
+
+.btn-neutral-send:hover {
+    background-color: #475569;
+}
+
 .btn-excel {
     background-color: var(--excel);
     color: #ffffff;
@@ -279,6 +288,14 @@ button {
 .btn-xs {
     padding: 0.32rem 0.58rem;
     font-size: 0.75rem;
+}
+
+.btn-mini-action {
+    padding: 0.18rem 0.44rem;
+    font-size: 0.68rem;
+    border-radius: 5px;
+    gap: 0.22rem;
+    line-height: 1.15;
 }
 
 .full-width {
@@ -419,6 +436,10 @@ button {
 
 .nav-badge-warn {
     background: #d97706;
+}
+
+.nav-badge-agenda {
+    background: #0284c7;
 }
 
 .sidebar-backdrop {
@@ -594,6 +615,12 @@ button {
     border-left-color: #ef4444;
 }
 
+.closable-notice-card.notice-agenda {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+    border-left-color: #0284c7;
+}
+
 .closable-notice-title {
     font-size: 0.86rem;
     font-weight: 700;
@@ -641,6 +668,215 @@ button {
 .home-note-row.done {
     opacity: 0.65;
     text-decoration: line-through;
+}
+
+/* ==========================================
+   AGENDA Y CALENDARIO GRANDE
+   ========================================== */
+.agenda-workspace {
+    display: grid;
+    grid-template-columns: 1.65fr 1fr;
+    gap: 1rem;
+    align-items: start;
+}
+
+.agenda-calendar-card {
+    background: #ffffff;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    padding: 1.15rem;
+    box-shadow: var(--shadow-sm);
+}
+
+.agenda-cal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.95rem;
+}
+
+.agenda-month-title {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--primary-dark);
+    text-transform: capitalize;
+}
+
+.agenda-weekdays-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0.4rem;
+    margin-bottom: 0.4rem;
+    text-align: center;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #475569;
+    text-transform: uppercase;
+}
+
+.agenda-days-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0.45rem;
+}
+
+.agenda-day-cell {
+    min-height: 104px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 0.45rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.3rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.agenda-day-cell:hover {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+}
+
+.agenda-day-cell.other-month {
+    background: #f1f5f9;
+    opacity: 0.55;
+}
+
+.agenda-day-cell.is-today {
+    background: #eff6ff;
+    border: 2px solid var(--primary);
+}
+
+.agenda-day-cell.is-selected {
+    box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.35);
+    background: #ffffff;
+}
+
+.agenda-day-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.agenda-day-num {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.agenda-today-tag {
+    background: var(--primary);
+    color: #ffffff;
+    font-size: 0.62rem;
+    font-weight: 700;
+    padding: 0.08rem 0.38rem;
+    border-radius: 999px;
+}
+
+.agenda-day-add-mini {
+    background: #e2e8f0;
+    color: #1e293b;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: 5px;
+    font-size: 0.68rem;
+}
+
+.agenda-day-add-mini:hover {
+    background: var(--primary);
+    color: #ffffff;
+}
+
+.agenda-day-events-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+}
+
+.agenda-event-pill {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-left: 3px solid #0284c7;
+    padding: 0.16rem 0.38rem;
+    border-radius: 5px;
+    font-size: 0.69rem;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.agenda-event-pill.tipo-reunion {
+    background: #ede9fe;
+    color: #5b21b6;
+    border-left-color: #7c3aed;
+}
+
+.agenda-event-pill.tipo-fecha {
+    background: #fef3c7;
+    color: #92400e;
+    border-left-color: #f59e0b;
+}
+
+.agenda-side-panel {
+    display: flex;
+    flex-direction: column;
+}
+
+.agenda-event-card {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 0.5rem;
+}
+
+.agenda-event-card-title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 0.2rem;
+}
+
+.agenda-event-card-notes {
+    font-size: 0.78rem;
+    color: #475569;
+    margin-top: 0.2rem;
+}
+
+.agenda-link-row {
+    margin-top: 0.38rem;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.agenda-meeting-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    background: #e0f2fe;
+    color: #0369a1;
+    border: 1px solid #7dd3fc;
+    padding: 0.22rem 0.55rem;
+    border-radius: 6px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-decoration: none;
+    max-width: 100%;
+    word-break: break-all;
+}
+
+.agenda-meeting-link:hover {
+    background: #bae6fd;
+    color: #0c4a6e;
 }
 
 /* ==========================================
@@ -1127,6 +1363,53 @@ button {
     background-color: #f8fafc;
 }
 
+/* Paginación de tablas (10 / 50 / 100) */
+.pagination-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    margin-top: 0.75rem;
+    padding: 0.55rem 0.85rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+    font-size: 0.8rem;
+}
+
+.pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.pagination-page-btn {
+    background: #f1f5f9;
+    color: #1e293b;
+    border: 1px solid #cbd5e1;
+    padding: 0.28rem 0.58rem;
+    font-size: 0.76rem;
+    border-radius: 6px;
+}
+
+.pagination-page-btn:hover:not(:disabled) {
+    background: #e2e8f0;
+}
+
+.pagination-page-btn.active {
+    background: var(--primary);
+    color: #ffffff;
+    border-color: var(--primary);
+}
+
+.pagination-page-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
 .badge {
     display: inline-block;
     padding: 0.2rem 0.5rem;
@@ -1189,6 +1472,20 @@ button {
 .badge-rejected {
     background-color: #e2e8f0;
     color: #334155;
+}
+
+.siniestro-dias-resaltado {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    margin-top: 0.28rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: 6px;
+    font-size: 0.71rem;
+    font-weight: 800;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
 }
 
 .siniestro-flag {
@@ -1325,6 +1622,7 @@ button {
     display: flex;
     gap: 0.3rem;
     flex-wrap: wrap;
+    align-items: center;
 }
 
 .actions-cell-nowrap {
@@ -2089,6 +2387,12 @@ button {
 /* ==========================================
    RESPONSIVE
    ========================================== */
+@media (max-width: 1060px) {
+    .agenda-workspace {
+        grid-template-columns: 1fr;
+    }
+}
+
 @media (max-width: 960px) {
     .sidebar-toggle-btn {
         display: inline-flex;
@@ -2153,6 +2457,15 @@ button {
 
     .distribucion-item {
         grid-template-columns: 115px 1fr 30px;
+    }
+
+    .agenda-days-grid {
+        gap: 0.25rem;
+    }
+
+    .agenda-day-cell {
+        min-height: 76px;
+        padding: 0.3rem;
     }
 
     .main-content {
