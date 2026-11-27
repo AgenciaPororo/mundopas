@@ -9,8 +9,6 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <!-- Librería para leer y exportar archivos Excel (.xlsx / .xls) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <!-- Librería para gráficos en Inicio -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -159,31 +157,6 @@
                                 <div id="home-pedidos-list"></div>
                             </div>
                         </section>
-
-                        <!-- Gráficos de torta: Cantidad de pólizas por compañía y por riesgo -->
-                        <section class="home-charts-grid" style="margin-top:1.15rem;">
-                            <div class="chart-card">
-                                <div class="chart-card-header">
-                                    <h3><i class="fa-solid fa-building"></i> Pólizas por Compañía</h3>
-                                    <span id="chart-total-polizas-badge" class="badge badge-info">0 pólizas</span>
-                                </div>
-                                <div class="chart-canvas-wrap">
-                                    <canvas id="chart-polizas-companias"></canvas>
-                                </div>
-                                <div id="chart-companias-summary" class="chart-legend-list"></div>
-                            </div>
-
-                            <div class="chart-card">
-                                <div class="chart-card-header">
-                                    <h3><i class="fa-solid fa-chart-pie"></i> Pólizas por Riesgo</h3>
-                                    <span class="muted-text">Auto, ART, Vida, Hogar, etc.</span>
-                                </div>
-                                <div class="chart-canvas-wrap">
-                                    <canvas id="chart-riesgos-polizas"></canvas>
-                                </div>
-                                <div id="chart-riesgos-summary" class="chart-legend-list"></div>
-                            </div>
-                        </section>
                     </div>
 
                     <!-- ========================================== -->
@@ -211,7 +184,7 @@
                             </div>
                         </div>
 
-                        <!-- Buscador Principal Estilo Captura -->
+                        <!-- Buscador Principal -->
                         <div class="hero-search-card">
                             <i class="fa-solid fa-magnifying-glass"></i>
                             <input type="text" id="search-input" placeholder="Buscá un asegurado o una póliza" autocomplete="off">
@@ -220,7 +193,7 @@
                             </button>
                         </div>
 
-                        <!-- Tarjetas de Resumen Estilo Captura -->
+                        <!-- Tarjetas de Resumen -->
                         <div class="polizas-kpi-grid">
                             <div class="kpi-vigentes-card">
                                 <div class="kpi-eyebrow">PÓLIZAS VIGENTES</div>
@@ -277,7 +250,7 @@
                             <div id="distribucion-companias-list" class="distribucion-list"></div>
                         </div>
 
-                        <!-- Barra de Filtros: Compañía, Ramo, Estado de póliza, Efectivo + Limpiar filtros -->
+                        <!-- Barra de Filtros -->
                         <div class="polizas-filter-panel">
                             <div class="polizas-filter-row">
                                 <div class="filter-field">
@@ -461,7 +434,7 @@
                                 <div id="companias-cards-list" class="companias-cards-list"></div>
                             </div>
                             <div id="compania-detail-panel" class="compania-detail-panel">
-                                <p class="muted-text">Seleccioná una compañía para ver su CUIT, 0800, acceso al portal PAS con usuario/contraseña ocultos, links útiles, comisiones y estadísticas.</p>
+                                <p class="muted-text">Seleccioná una compañía para ver su CUIT, CBU para transferencias, 0800, acceso al portal PAS con usuario/contraseña ocultos, links útiles, comisiones y estadísticas.</p>
                             </div>
                         </div>
                     </div>
@@ -521,6 +494,9 @@
                         <div class="actions-header">
                             <h2>Gestión de Siniestros</h2>
                             <div class="action-buttons">
+                                <button class="btn-excel btn-sm" onclick="exportSiniestrosExcel()">
+                                    <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
+                                </button>
                                 <button class="btn-primary btn-sm" onclick="openSiniestroModal()">
                                     <i class="fa-solid fa-plus"></i> Nuevo Siniestro
                                 </button>
@@ -530,7 +506,7 @@
                         <div class="filters-bar">
                             <div class="search-box">
                                 <i class="fa-solid fa-magnifying-glass"></i>
-                                <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, asegurado, gestión, estado o detalle...">
+                                <input type="text" id="search-siniestros" placeholder="Buscar por N° siniestro, N° póliza, asegurado/cliente, tramitador, gestión o detalle...">
                             </div>
 
                             <div class="quick-filters">
@@ -538,6 +514,14 @@
                                 <button type="button" class="chip-btn" data-siniestro-status="ACTIVOS" onclick="setSiniestroStatusFilter('ACTIVOS', this)">En gestión</button>
                                 <button type="button" class="chip-btn" data-siniestro-status="CERRADO_RESUELTO" onclick="setSiniestroStatusFilter('CERRADO_RESUELTO', this)">Cerrado resuelto</button>
                                 <button type="button" class="chip-btn" data-siniestro-status="CERRADO_RECHAZADO" onclick="setSiniestroStatusFilter('CERRADO_RECHAZADO', this)">Cerrado rechazado</button>
+                            </div>
+
+                            <div id="siniestro-gestion-sort-wrap" class="sort-control hidden">
+                                <label for="sort-siniestros-gestion"><i class="fa-solid fa-clock-rotate-left"></i> Antigüedad:</label>
+                                <select id="sort-siniestros-gestion" onchange="renderSiniestros()">
+                                    <option value="ANTIGUO_ASC">Más antiguo al más nuevo</option>
+                                    <option value="NUEVO_DESC">Más nuevo al más antiguo</option>
+                                </select>
                             </div>
 
                             <div class="sort-control">
@@ -556,7 +540,7 @@
                                         <th>Fecha</th>
                                         <th>Asegurado</th>
                                         <th>Compañía / Póliza</th>
-                                        <th>Detalle, Docs y Aviso</th>
+                                        <th>Detalle, doc y aviso</th>
                                         <th>Estado</th>
                                         <th>Acciones</th>
                                     </tr>
@@ -575,26 +559,66 @@
                         </div>
 
                         <div class="compania-detail-panel" style="margin-bottom:1rem;">
-                            <h3 class="section-subtitle"><i class="fa-solid fa-id-badge"></i> Datos del Productor Asesor de Seguros (Copiar con un clic)</h3>
+                            <h3 class="section-subtitle"><i class="fa-solid fa-id-badge"></i> Datos del Productor Asesor de Seguros (Copiar o editar con un clic)</h3>
 
-                            <div class="copy-row-box">
+                            <!-- Cuadro inline para Mi matrícula -->
+                            <div id="row-pas-matricula" class="copy-row-box">
                                 <div class="copy-row-info">
                                     <span class="muted-text">Mi matrícula</span>
                                     <strong id="display-pas-matricula">-</strong>
                                 </div>
-                                <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().matricula, this)">
-                                    <i class="fa-regular fa-copy"></i> Copiar
-                                </button>
+                                <div class="actions-cell">
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().matricula, this)">
+                                        <i class="fa-regular fa-copy"></i> Copiar
+                                    </button>
+                                    <button type="button" class="btn-primary btn-xs" onclick="toggleInlineProfileField('matricula', true)">
+                                        <i class="fa-solid fa-pen"></i> Editar
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="edit-row-pas-matricula" class="copy-row-box inline-edit-box hidden">
+                                <div class="copy-row-info" style="flex:1; min-width:220px;">
+                                    <span class="muted-text">Editar mi matrícula</span>
+                                    <input type="text" id="inline-input-matricula" class="inline-field-input" placeholder="Ej: Matrícula SSN N° 12345">
+                                </div>
+                                <div class="actions-cell">
+                                    <button type="button" class="btn-secondary btn-xs" onclick="saveInlineProfileField('matricula')">
+                                        <i class="fa-solid fa-check"></i> Guardar
+                                    </button>
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="toggleInlineProfileField('matricula', false)">
+                                        Cancelar
+                                    </button>
+                                </div>
                             </div>
 
-                            <div class="copy-row-box">
+                            <!-- Cuadro inline para Mi mail profesional -->
+                            <div id="row-pas-mail" class="copy-row-box">
                                 <div class="copy-row-info">
                                     <span class="muted-text">Mi mail profesional</span>
                                     <strong id="display-pas-mail">-</strong>
                                 </div>
-                                <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().mail, this)">
-                                    <i class="fa-regular fa-copy"></i> Copiar
-                                </button>
+                                <div class="actions-cell">
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(getPasProfile().mail, this)">
+                                        <i class="fa-regular fa-copy"></i> Copiar
+                                    </button>
+                                    <button type="button" class="btn-primary btn-xs" onclick="toggleInlineProfileField('mail', true)">
+                                        <i class="fa-solid fa-pen"></i> Editar
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="edit-row-pas-mail" class="copy-row-box inline-edit-box hidden">
+                                <div class="copy-row-info" style="flex:1; min-width:220px;">
+                                    <span class="muted-text">Editar mi mail profesional</span>
+                                    <input type="email" id="inline-input-mail" class="inline-field-input" placeholder="Ej: pas@estudioseguros.com">
+                                </div>
+                                <div class="actions-cell">
+                                    <button type="button" class="btn-secondary btn-xs" onclick="saveInlineProfileField('mail')">
+                                        <i class="fa-solid fa-check"></i> Guardar
+                                    </button>
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="toggleInlineProfileField('mail', false)">
+                                        Cancelar
+                                    </button>
+                                </div>
                             </div>
 
                             <div class="comp-section-block" style="margin-top:0.75rem; padding-top:0.75rem;">
@@ -650,10 +674,10 @@
             </div>
         </div>
 
-        <!-- GLOBO DE CHAT DEL BOT POLI -->
+        <!-- GLOBO DE CHAT DEL BOT POLI (IZQUIERDA Y MOVIBLE EN RESPONSIVE) -->
         <div id="poli-widget" class="poli-widget">
             <div id="poli-chat-window" class="poli-chat-window hidden">
-                <div class="poli-chat-header">
+                <div id="poli-drag-handle" class="poli-chat-header" title="Arrastrá para mover a Poli">
                     <div class="poli-header-identity">
                         <div class="poli-avatar-sm" aria-hidden="true">
                             <img src="poli-avatar.jpg" alt="Poli" class="poli-avatar-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
@@ -675,10 +699,13 @@
                         </div>
                         <div>
                             <strong>Poli</strong>
-                            <div class="poli-status-text">Busca en todo el portal</div>
+                            <div class="poli-status-text">Busca y razona en todo el portal</div>
                         </div>
                     </div>
                     <div class="poli-header-actions">
+                        <button type="button" class="poli-header-btn" onclick="resetPoliPosition()" title="Centrar posición">
+                            <i class="fa-solid fa-arrows-up-down-left-right"></i>
+                        </button>
                         <button type="button" class="poli-header-btn" onclick="clearPoliChat()" title="Borrar mensajes">
                             <i class="fa-solid fa-trash-can"></i>
                         </button>
@@ -700,15 +727,14 @@
                 </div>
 
                 <form id="poli-chat-form" class="poli-chat-form" onsubmit="handlePoliSubmit(event)">
-                    <input type="text" id="poli-input" placeholder="Preguntale a Poli: asegurados, pólizas, 0800, CUIT, siniestros..." autocomplete="off">
+                    <input type="text" id="poli-input" placeholder="Hablá con Poli: pedile datos, seguí el tema..." autocomplete="off">
                     <button type="submit" class="btn-primary btn-xs" title="Enviar a Poli">
                         <i class="fa-solid fa-paper-plane"></i>
                     </button>
                 </form>
             </div>
 
-            <button type="button" id="poli-fab" class="poli-fab" onclick="togglePoliChat()" title="Hablar con Poli">
-                <span class="poli-fab-bubble">Hola, soy Poli!</span>
+            <button type="button" id="poli-fab" class="poli-fab" onclick="handlePoliFabClick()" title="Hablar o arrastrar a Poli">
                 <span class="poli-avatar-fab" aria-hidden="true">
                     <img src="poli-avatar.jpg" alt="Poli" class="poli-fab-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
                     <svg viewBox="0 0 80 80" width="54" height="54" style="display:none;">
@@ -731,6 +757,7 @@
                         <path d="M67 24 C64 21.5 63 18.5 65 17.5 C66.2 17 67 18 67 18 C67 18 67.8 17 69 17.5 C71 18.5 70 21.5 67 24 Z" fill="#f43f5e"/>
                     </svg>
                 </span>
+                <span class="poli-fab-bubble">Hola, soy Poli!</span>
             </button>
         </div>
     </div>
@@ -790,7 +817,7 @@
     <div id="modal-masiva" class="modal hidden">
         <div class="modal-content">
             <div class="modal-header">
-                <h3><i class="fa-solid fa-file-excel" style="color:#15803d;"></i> Carga Masiva de Pólizas desde Excel</h3>
+                <h3><i class="fa-solid fa-file-excel" style="color:#15803d;"></i> Carga Masiva desde Excel</h3>
                 <span class="close-btn" onclick="closeModal('modal-masiva')">×</span>
             </div>
             <form id="form-masiva">
@@ -812,16 +839,16 @@
                     <label>Seleccionar archivo Excel (.xlsx, .xls) *</label>
                     <input type="file" id="masiva-file" accept=".xlsx, .xls" required>
                 </div>
-                <div class="bien-box" style="font-size: 0.82rem; color: #475569;">
+                <div class="bien-box" style="font-size: 0.82rem; color: #334155;">
                     <p><strong>¿Qué hace la importación?</strong></p>
                     <ul style="margin-left: 1.2rem; margin-top: 0.4rem; line-height: 1.5;">
-                        <li>Busca en cualquier tipo de Excel columnas de <strong>Nombre / Apellido / Razón Social / Asegurado</strong>, <strong>DNI / CUIT</strong>, <strong>Domicilio</strong>, <strong>Teléfono</strong> y <strong>Mail</strong> para crear o actualizar asegurados.</li>
-                        <li>Luego toma esos asegurados y busca <strong>Número de Póliza</strong>, <strong>Ramo / Cobertura</strong>, <strong>Patente / Riesgo</strong> y <strong>Vigencias</strong> para crear sus pólizas.</li>
-                        <li>Si faltan datos del asegurado (domicilio, teléfono, mail), enviará un aviso a la campanita para completarlos.</li>
+                        <li>Busca en cualquier Excel columnas de <strong>Nombre y Apellido / Razón Social / Asegurado</strong>, <strong>DNI / CUIT</strong>, <strong>Domicilio</strong>, <strong>Mail</strong> y <strong>Teléfono</strong> para crear o actualizar clientes (si falta algún dato, queda marcado como <strong>incompleto</strong>).</li>
+                        <li>Reconoce el <strong>ramo</strong> de la póliza y la crea asociada al cliente.</li>
+                        <li>Si es <strong>Automotor</strong>, <strong>Motovehículo</strong> o <strong>Flota</strong>, carga <strong>marca, modelo, año, patente, motor, chasis y cobertura</strong> al crear la póliza.</li>
                     </ul>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-masiva')">Cancelar</button>
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-masiva')">Cancelar</button>
                     <button type="submit" class="btn-excel btn-sm"><i class="fa-solid fa-upload"></i> Importar Cartera</button>
                 </div>
             </form>
@@ -908,7 +935,7 @@
                 </div>
 
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-cliente')">Cancelar</button>
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-cliente')">Cancelar</button>
                     <button type="submit" class="btn-primary btn-sm">Guardar Asegurado</button>
                 </div>
             </form>
@@ -1115,7 +1142,7 @@
                 </div>
 
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-poliza')">Cancelar</button>
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-poliza')">Cancelar</button>
                     <button type="submit" class="btn-primary btn-sm">Guardar Póliza</button>
                 </div>
             </form>
@@ -1146,7 +1173,7 @@
                     <input type="date" id="anular-fecha" required>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-anular-poliza')">Cancelar</button>
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-anular-poliza')">Cancelar</button>
                     <button type="submit" class="btn-danger btn-sm"><i class="fa-solid fa-ban"></i> Confirmar Anulación</button>
                 </div>
             </form>
@@ -1164,7 +1191,7 @@
             <div class="modal-footer">
                 <button class="btn-secondary btn-xs" id="btn-detalle-siniestro"><i class="fa-solid fa-car-burst"></i> Registrar Siniestro</button>
                 <button class="btn-danger btn-xs" id="btn-detalle-anular"><i class="fa-solid fa-ban"></i> Anular</button>
-                <button class="btn-outline btn-xs" id="btn-detalle-editar"><i class="fa-solid fa-pen"></i> Editar</button>
+                <button class="btn-outline-dark btn-xs" id="btn-detalle-editar"><i class="fa-solid fa-pen"></i> Editar</button>
                 <button class="btn-primary btn-xs" onclick="closeModal('modal-detalle')">Cerrar</button>
             </div>
         </div>
@@ -1183,7 +1210,7 @@
                     <!-- Buscador de asegurado por DNI o Nombre como en Pólizas -->
                     <div class="input-group">
                         <label>Buscar Asegurado por Nombre o DNI/CUIT *</label>
-                        <input type="text" id="sin-cliente-search" placeholder="Escriba nombre o DNI para filtrar..." autocomplete="off" oninput="filterSiniestroClienteOptions()">
+                        <input type="text" id="sin-cliente-search" placeholder="Escriba nombre, apellido o DNI para filtrar..." autocomplete="off" oninput="filterSiniestroClienteOptions()">
                         <select id="sin-cliente" size="4" class="client-picker-select hidden" onchange="onSelectSiniestroCliente()">
                             <option value="">Seleccione un asegurado...</option>
                         </select>
@@ -1226,6 +1253,26 @@
                             <option value="CERRADO_RECHAZADO">Cerrado rechazado</option>
                         </select>
                     </div>
+
+                    <!-- Tramitador / Ejecutivo asignado -->
+                    <div class="bien-box full-col" style="background:#f5f3ff; border-color:#ddd6fe; margin:0.2rem 0;">
+                        <h4 style="color:#5b21b6; margin-bottom:0.5rem;"><i class="fa-solid fa-user-headset"></i> Tramitador / Ejecutivo Asignado</h4>
+                        <div class="form-grid" style="grid-template-columns: repeat(3, 1fr);">
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Nombre / Área</label>
+                                <input type="text" id="sin-tramitador-nombre" placeholder="Ej: Lucía Gómez (Siniestros)">
+                            </div>
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Teléfono</label>
+                                <input type="tel" id="sin-tramitador-tel" placeholder="Ej: 341 5551234">
+                            </div>
+                            <div class="input-group" style="margin-bottom:0;">
+                                <label>Correo electrónico</label>
+                                <input type="email" id="sin-tramitador-mail" placeholder="tramitador@compania.com">
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="input-group full-col">
                         <label>Detalle / Relato Inicial del Siniestro</label>
                         <textarea id="sin-detalle" rows="2" placeholder="Describa lo sucedido, relato del hecho, daños, terceros..."></textarea>
@@ -1276,7 +1323,7 @@
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-siniestro')">Cancelar</button>
+                    <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-siniestro')">Cancelar</button>
                     <button type="submit" class="btn-primary btn-sm">Guardar Siniestro</button>
                 </div>
             </form>
@@ -1295,7 +1342,7 @@
                 <a id="preview-archivo-download" class="btn-primary btn-xs" style="text-decoration:none;" download>
                     <i class="fa-solid fa-download"></i> Descargar
                 </a>
-                <button type="button" class="btn-outline btn-sm" onclick="closeModal('modal-preview-archivo')">Cerrar</button>
+                <button type="button" class="btn-outline-dark btn-sm" onclick="closeModal('modal-preview-archivo')">Cerrar</button>
             </div>
         </div>
     </div>
