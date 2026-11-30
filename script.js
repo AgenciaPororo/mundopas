@@ -655,6 +655,34 @@ function downloadWorkbookRows(rows, sheetName, fileNamePrefix) {
     XLSX.writeFile(wb, `${fileNamePrefix}_${dateStamp}.xlsx`);
 }
 
+function splitClienteNombreParaExcel(cliente) {
+    if (cliente && cliente.tipoCliente === "EMPRESA") {
+        return { nombre: "", apellido: cliente.razonSocial || cliente.nombre || "" };
+    }
+    const raw = String((cliente && cliente.nombre) || "").trim();
+    if (cliente && (cliente.apellido || cliente.primerNombre)) {
+        return {
+            nombre: cliente.primerNombre || "",
+            apellido: cliente.apellido || ""
+        };
+    }
+    if (raw.includes(",")) {
+        const parts = raw.split(",");
+        return {
+            apellido: parts[0].trim(),
+            nombre: parts.slice(1).join(",").trim()
+        };
+    }
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) {
+        return { nombre: parts[0] || "", apellido: "" };
+    }
+    return {
+        apellido: parts[0],
+        nombre: parts.slice(1).join(" ")
+    };
+}
+
 function exportPolizasExcel() {
     const allPolizas = DB.getPolizas();
     const polizas = currentCompanyFilter === "TODAS"
@@ -668,33 +696,40 @@ function exportPolizasExcel() {
         return;
     }
 
+    const clientesById = new Map(DB.getClientes().map(c => [c.id, c]));
+
     const rows = polizas.map(p => {
         const b = p.bien || {};
-        const bienResumen = b.tipoKey === "auto"
-            ? `${b.marca || ""} ${b.modelo || ""} ${b.anio || ""}`.trim()
-            : b.tipoKey === "casa"
-                ? `${b.rubro || ""} - ${b.domicilio || ""}`.trim()
-                : (b.detalle || "");
+        const cli = clientesById.get(p.clienteId) || {
+            nombre: p.clienteNombre || "",
+            dni: p.clienteDni || "",
+            domicilio: p.clienteDomicilio || "",
+            telefono: p.clienteTelefono || "",
+            mail: p.clienteMail || ""
+        };
+        const { nombre, apellido } = splitClienteNombreParaExcel(cli);
+
         return {
-            "Compañía": p.compania || "",
-            "N° Póliza": p.numero || "",
-            "Asegurado": p.clienteNombre || "",
-            "DNI / CUIT": p.clienteDni || "",
-            "Teléfono": p.clienteTelefono || "",
-            "Email": p.clienteMail || "",
-            "Domicilio": p.clienteDomicilio || "",
+            "Nombre": nombre,
+            "Apellido": apellido,
+            "DNI": p.clienteDni || cli.dni || "",
+            "Póliza": p.numero || "",
+            "Domicilio": p.clienteDomicilio || cli.domicilio || "",
+            "Teléfono": p.clienteTelefono || cli.telefono || "",
+            "Correo electrónico": p.clienteMail || cli.mail || "",
             "Ramo": p.ramo || b.tipo || "",
-            "Cobertura": b.cobertura || "",
+            "Marca": b.marca || "",
+            "Modelo": b.modelo || "",
+            "Año": b.anio || "",
             "Patente": b.patente || "",
             "Motor": b.motor || "",
             "Chasis": b.chasis || "",
-            "Bien / Riesgo": bienResumen,
+            "Cobertura": b.cobertura || b.rubro || b.detalle || "",
+            "Compañía": p.compania || "",
             "Inicio Vigencia": formatDate(p.inicioVigencia),
             "Fin Vigencia": formatDate(p.finVigencia),
             "Forma de Pago": p.pago || "",
             "Estado": getPolizaVigenciaStatus(p),
-            "Motivo Anulación": p.motivoAnulacion || "",
-            "Renovación Automática": p.noRenovacionAuto ? "No" : "Sí",
             "Nota": p.nota || ""
         };
     });
@@ -3718,6 +3753,24 @@ function verDetalle(id) {
 // ==========================================
 // 6. CARGA MASIVA DESDE EXCEL (.XLSX / .XLS)
 // ==========================================
+const SPREADSHEET_TEMPLATE_COLUMNS = [
+    "Nombre",
+    "Apellido",
+    "DNI",
+    "Póliza",
+    "Domicilio",
+    "Teléfono",
+    "Correo electrónico",
+    "Ramo",
+    "Marca",
+    "Modelo",
+    "Año",
+    "Patente",
+    "Motor",
+    "Chasis",
+    "Cobertura"
+];
+
 document.getElementById("form-masiva").addEventListener("submit", (e) => {
     e.preventDefault();
     const compania = document.getElementById("masiva-compania").value;
@@ -3744,10 +3797,16 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
         try {
             const data = new Uint8Array(evt.target.result);
             const workbook = XLSX.read(data, { type: "array", cellDates: false });
-            const firstSheetName = workbook.SheetNames[0];
-            const worksheet = workbook.Sheets[firstSheetName];
 
-            const rawRows = extractSheetRowsAutoHeader(worksheet);
+            let rawRows = [];
+            for (const sheetName of workbook.SheetNames) {
+                const worksheet = workbook.Sheets[sheetName];
+                const extracted = extractSheetRowsAutoHeader(worksheet);
+                if (extracted.length > 0) {
+                    rawRows = extracted;
+                    break;
+                }
+            }
 
             if (!rawRows.length) {
                 alert("El archivo Excel está vacío o no tiene filas de datos.");
@@ -3771,6 +3830,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             let clientes = DB.getClientes();
             let polizas = DB.getPolizas();
             let clientesCreados = 0;
+            let clientesActualizados = 0;
             let polizasCreadas = 0;
             let polizasActualizadas = 0;
 
@@ -3787,6 +3847,9 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     cliente = {
                         id: nextUid(`CLI-XLS-${idx}`),
                         tipoCliente: item.tipoCliente || "PERSONA",
+                        apellido: item.apellido || "",
+                        primerNombre: item.primerNombre || "",
+                        razonSocial: item.tipoCliente === "EMPRESA" ? (nombreClean || item.apellido || "") : "",
                         nombre: nombreClean || `Asegurado DNI ${dniClean || idx + 1}`,
                         dni: dniClean || `S/D-${idx + 1}`,
                         domicilio: item.domicilio || "",
@@ -3797,12 +3860,32 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     clientes.push(cliente);
                     clientesCreados++;
                 } else {
-                    if (nombreClean && (!cliente.nombre || cliente.nombre.startsWith("Asegurado DNI"))) {
+                    let touched = false;
+                    if (nombreClean && (!cliente.nombre || cliente.nombre.startsWith("Asegurado DNI") || cliente.nombre !== nombreClean)) {
                         cliente.nombre = nombreClean;
+                        touched = true;
                     }
-                    if (item.domicilio && !cliente.domicilio) cliente.domicilio = item.domicilio;
-                    if (item.telefono && !cliente.telefono) cliente.telefono = item.telefono;
-                    if (item.mail && !cliente.mail) cliente.mail = item.mail;
+                    if (item.apellido && !cliente.apellido) {
+                        cliente.apellido = item.apellido;
+                        touched = true;
+                    }
+                    if (item.primerNombre && !cliente.primerNombre) {
+                        cliente.primerNombre = item.primerNombre;
+                        touched = true;
+                    }
+                    if (item.domicilio && item.domicilio !== cliente.domicilio) {
+                        cliente.domicilio = item.domicilio;
+                        touched = true;
+                    }
+                    if (item.telefono && item.telefono !== cliente.telefono) {
+                        cliente.telefono = item.telefono;
+                        touched = true;
+                    }
+                    if (item.mail && item.mail !== cliente.mail) {
+                        cliente.mail = item.mail;
+                        touched = true;
+                    }
+                    if (touched) clientesActualizados++;
                 }
 
                 const numeroPol = String(item.numeroPoliza || `IMP-${idx + 1}`).trim();
@@ -3818,7 +3901,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     cobertura: item.cobertura || "",
                     rubro: item.rubro || "",
                     domicilio: item.domicilioRiesgo || item.domicilio || "",
-                    detalle: item.detalleRiesgo || ""
+                    detalle: item.detalleRiesgo || item.cobertura || ""
                 };
 
                 const existingPolIdx = polizas.findIndex(
@@ -3859,6 +3942,22 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 }
             });
 
+            // Sincronizar datos del cliente en todas sus pólizas existentes por si una fila posterior completó datos
+            const clientesMap = new Map(clientes.map(c => [c.id, c]));
+            polizas = polizas.map(p => {
+                const c = clientesMap.get(p.clienteId);
+                if (!c) return p;
+                return {
+                    ...p,
+                    clienteNombre: c.nombre,
+                    clienteDni: c.dni,
+                    clienteTelefono: c.telefono || p.clienteTelefono || "",
+                    clienteMail: c.mail || p.clienteMail || "",
+                    clienteDomicilio: c.domicilio || p.clienteDomicilio || "",
+                    clienteNota: c.nota || p.clienteNota || ""
+                };
+            });
+
             DB.saveAllClientes(clientes);
             DB.saveAllPolizas(polizas);
 
@@ -3874,7 +3973,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
 
             alert(
                 `Importación completada para ${compania}:\n` +
-                `• Asegurados nuevos: ${clientesCreados}\n` +
+                `• Asegurados nuevos: ${clientesCreados} (${clientesActualizados} actualizados)\n` +
                 `• Pólizas nuevas: ${polizasCreadas}\n` +
                 `• Pólizas actualizadas: ${polizasActualizadas}`
             );
@@ -3892,13 +3991,17 @@ function extractSheetRowsAutoHeader(worksheet) {
     if (!Array.isArray(matrix) || matrix.length === 0) return [];
 
     const headerKeywords = [
+        "nombre", "apellido", "dni", "cuit", "cuil", "documento",
         "poliza", "póliza", "nro poliza", "numero de poliza", "certificado",
-        "asegurado", "cliente", "titular", "razon social", "denominacion",
-        "dni", "cuit", "cuil", "documento", "patente", "dominio", "vigencia", "vencimiento"
+        "domicilio", "direccion", "dirección", "telefono", "teléfono",
+        "correo", "correo electronico", "correo electrónico", "mail", "email",
+        "ramo", "riesgo", "marca", "modelo", "año", "anio", "ano",
+        "patente", "dominio", "motor", "chasis", "cobertura",
+        "asegurado", "cliente", "titular", "razon social", "vigencia", "vencimiento"
     ];
 
     let headerRowIndex = 0;
-    let bestScore = 0;
+    let bestScore = -1;
 
     const scanLimit = Math.min(matrix.length, 15);
     for (let i = 0; i < scanLimit; i++) {
@@ -3918,7 +4021,7 @@ function extractSheetRowsAutoHeader(worksheet) {
 
     const rawHeaders = matrix[headerRowIndex].map((h, idx) => {
         const clean = String(h ?? "").trim();
-        return clean || `Columna_${idx + 1}`;
+        return clean || SPREADSHEET_TEMPLATE_COLUMNS[idx] || `Columna_${idx + 1}`;
     });
 
     const dataRows = [];
@@ -3928,6 +4031,9 @@ function extractSheetRowsAutoHeader(worksheet) {
         if (!hasAnyValue) continue;
 
         const obj = {};
+        SPREADSHEET_TEMPLATE_COLUMNS.forEach(tplCol => {
+            obj[tplCol] = "";
+        });
         rawHeaders.forEach((h, idx) => {
             obj[h] = rowArr[idx] !== undefined ? rowArr[idx] : "";
         });
@@ -3960,24 +4066,29 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
 
     let nombreAsegurado = denominacion;
     if (!nombreAsegurado && (apellido || nombreSolo)) {
-        nombreAsegurado = apellido && nombreSolo ? `${apellido.toUpperCase()}, ${nombreSolo.toUpperCase()}` : (apellido || nombreSolo).toUpperCase();
+        nombreAsegurado = apellido && nombreSolo
+            ? `${apellido.toUpperCase()}, ${nombreSolo.toUpperCase()}`
+            : (apellido || nombreSolo).toUpperCase();
     }
 
-    const tipoCliente = /s\.?a\.?|s\.?r\.?l\.?|empresa|sociedad|transport|comercio|sa\b|srl\b/i.test(nombreAsegurado) ? "EMPRESA" : "PERSONA";
+    const tipoCliente = /s\.?a\.?|s\.?r\.?l\.?|empresa|sociedad|transport|comercio|sa\b|srl\b/i.test(nombreAsegurado)
+        ? "EMPRESA"
+        : "PERSONA";
 
-    const mail = findVal(["mail", "email", "correo", "e-mail", "correo electronico"]);
+    const mail = findVal(["correo electronico", "correo electrónico", "correo", "mail", "email", "e-mail"]);
     const telefono = findVal(["telefono", "teléfono", "tel", "celular", "cel", "whatsapp", "movil"]);
     const domicilio = findVal(["domicilio", "direccion", "dirección", "calle", "localidad"]);
     const numeroPoliza = findVal(["poliza", "póliza", "nro poliza", "n poliza", "numero de poliza", "num poliza", "certificado"]);
     const ramoRaw = findVal(["ramo", "riesgo", "tipo de seguro", "seccion", "sección"]);
 
-    const patente = findVal(["patente", "dominio", "chapapatente", "nro patente"]);
-    const motor = findVal(["motor", "nro motor", "n motor", "numero de motor"]);
-    const chasis = findVal(["chasis", "nro chasis", "n chasis", "bastidor", "numero de chasis"]);
     const marca = findVal(["marca", "marca vehiculo", "marca auto"]);
     const modelo = findVal(["modelo", "modelo vehiculo", "version", "versión", "descripcion"]);
     const anio = findVal(["anio", "año", "ano", "modelo ano"]);
+    const patente = findVal(["patente", "dominio", "chapapatente", "nro patente"]);
+    const motor = findVal(["motor", "nro motor", "n motor", "numero de motor"]);
+    const chasis = findVal(["chasis", "nro chasis", "n chasis", "bastidor", "numero de chasis"]);
     const cobertura = findVal(["cobertura", "plan", "producto", "suma asegurada"]);
+
     const rubro = findVal(["rubro", "uso", "destino"]);
     const domicilioRiesgo = findVal(["domicilio riesgo", "ubicacion", "ubicación"]);
     const detalleRiesgo = findVal(["detalle", "observaciones riesgo", "bien"]);
@@ -3994,6 +4105,8 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
     return {
         compania,
         tipoCliente,
+        apellido: apellido.toUpperCase(),
+        primerNombre: nombreSolo.toUpperCase(),
         dni,
         nombreAsegurado,
         mail,
@@ -5290,70 +5403,59 @@ function buildPoliReply(rawText) {
     const matchedPolizas = polizas.filter(p => {
         const b = p.bien || {};
         const blob = normalizeSearchText(`${p.numero} ${p.clienteNombre} ${p.clienteDni} ${p.compania} ${p.ramo} ${p.pago} ${p.nota} ${b.patente} ${b.marca} ${b.modelo} ${b.cobertura}`);
-        if (effectiveTokens.length > 0) {
-            return effectiveTokens.every(t => blob.includes(t)) || effectiveTokens.some(t => blob.includes(t) && t.length >= 3);
-        }
-        return blob.includes(effectiveQuery);
+        if (effectiveTokens.length === 0) return blob.includes(effectiveQuery);
+        return effectiveTokens.every(tok => blob.includes(tok)) || effectiveTokens.some(tok => tok.length >= 4 && blob.includes(tok));
     });
 
     const matchedClientes = clientes.filter(c => {
         const blob = normalizeSearchText(`${c.nombre} ${c.dni} ${c.telefono} ${c.mail} ${c.domicilio} ${c.nota}`);
-        if (effectiveTokens.length > 0) {
-            return effectiveTokens.some(t => blob.includes(t));
-        }
-        return blob.includes(effectiveQuery);
+        if (effectiveTokens.length === 0) return blob.includes(effectiveQuery);
+        return effectiveTokens.every(tok => blob.includes(tok)) || effectiveTokens.some(tok => tok.length >= 4 && blob.includes(tok));
     });
 
-    if (matchedPolizas.length > 0) {
-        const wantsPatente = norm.includes("patente") || norm.includes("auto") || norm.includes("vehiculo") || norm.includes("vehículo");
-        const wantsContacto = norm.includes("telefono") || norm.includes("teléfono") || norm.includes("mail") || norm.includes("correo") || norm.includes("domicilio");
-
-        return matchedPolizas.slice(0, 5).map(p => {
-            const b = p.bien || {};
-            const st = getPolizaVigenciaStatus(p);
-            const pat = b.patente ? ` • Patente: <strong>${escapeHtml(b.patente)}</strong>` : "";
-            const veh = (b.marca || b.modelo) ? ` • ${escapeHtml(`${b.marca || ""} ${b.modelo || ""}`.trim())}` : "";
-            const contactExtra = wantsContacto
-                ? `<br>📞 ${escapeHtml(p.clienteTelefono || "-")} | ✉️ ${escapeHtml(p.clienteMail || "-")} | 📍 ${escapeHtml(p.clienteDomicilio || "-")}`
-                : "";
-            return `📄 <strong>${escapeHtml(p.clienteNombre)}</strong> (DNI/CUIT: ${escapeHtml(p.clienteDni)})<br>Póliza <strong>#${escapeHtml(p.numero)}</strong> • ${escapeHtml(p.compania)} • ${escapeHtml(p.ramo || b.tipo || "Riesgo")} [${st}]${veh}${pat}<br>Vigencia: ${formatDate(p.inicioVigencia)} → ${formatDate(p.finVigencia)} • Pago: ${escapeHtml(p.pago)}${contactExtra}${wantsPatente && !b.patente ? "<br><span class='muted-text'>Sin patente cargada en esta póliza.</span>" : ""}`;
-        }).join("<hr>");
+    if (matchedPolizas.length > 0 || matchedClientes.length > 0) {
+        let out = "";
+        if (matchedClientes.length > 0) {
+            out += `👤 <strong>Asegurado(s) (${matchedClientes.length}):</strong><br>` + matchedClientes.slice(0, 3).map(c =>
+                `• <strong>${escapeHtml(c.nombre)}</strong> — DNI/CUIT: ${escapeHtml(c.dni)}${c.telefono ? ` • Tel: ${escapeHtml(c.telefono)}` : ""}${c.mail ? ` • Mail: ${escapeHtml(c.mail)}` : ""}${c.domicilio ? ` • Dom: ${escapeHtml(c.domicilio)}` : ""}`
+            ).join("<br>");
+        }
+        if (matchedPolizas.length > 0) {
+            if (out) out += "<hr>";
+            out += `📄 <strong>Póliza(s) (${matchedPolizas.length}):</strong><br>` + matchedPolizas.slice(0, 4).map(p => {
+                const b = p.bien || {};
+                const pat = b.patente ? ` • Patente: <strong>${escapeHtml(b.patente)}</strong>` : "";
+                const veh = (b.marca || b.modelo) ? ` • ${escapeHtml([b.marca, b.modelo, b.anio].filter(Boolean).join(" "))}` : "";
+                return `• <strong>#${escapeHtml(p.numero)}</strong> — ${escapeHtml(p.clienteNombre)} (${escapeHtml(p.compania)} • ${escapeHtml(p.ramo || b.tipo || "Riesgo")})${veh}${pat}<br>  Estado: <strong>${getPolizaVigenciaStatus(p)}</strong> • Vence: <strong>${formatDate(p.finVigencia)}</strong> • Pago: ${escapeHtml(p.pago)}`;
+            }).join("<br>");
+        }
+        return out;
     }
 
-    if (matchedClientes.length > 0) {
-        return matchedClientes.slice(0, 4).map(c => {
-            const cliPols = polizas.filter(p => p.clienteId === c.id);
-            const vigPols = cliPols.filter(p => getPolizaVigenciaStatus(p) === "VIGENTE");
-            const polSummary = vigPols.length > 0
-                ? vigPols.map(p => `#${escapeHtml(p.numero)} (${escapeHtml(p.compania)}, vto ${formatDate(p.finVigencia)})${p.bien && p.bien.patente ? ` [${escapeHtml(p.bien.patente)}]` : ""}`).join(" • ")
-                : `${cliPols.length} póliza(s) registrada(s) (sin vigentes)`;
-            return `👤 <strong>${escapeHtml(c.nombre)}</strong> — DNI/CUIT: <strong>${escapeHtml(c.dni)}</strong><br>📞 ${escapeHtml(c.telefono || "-")} | ✉️ ${escapeHtml(c.mail || "-")}<br>📍 ${escapeHtml(c.domicilio || "-")}<br>Pólizas: ${polSummary}${c.nota ? `<br>📝 Nota: ${escapeHtml(c.nota)}` : ""}`;
-        }).join("<hr>");
-    }
-
-    return `No encontré coincidencias exactas para "<strong>${escapeHtml(rawText)}</strong>". Probá con un nombre, apellido, DNI/CUIT, patente, número de póliza, siniestro, compañía, agenda o "resumen".`;
+    return `No encontré coincidencias exactas para "<strong>${escapeHtml(rawText)}</strong>". Podés preguntarme por nombre de asegurado, DNI/CUIT, patente, N° de póliza, siniestros, vencimientos, cobranzas en efectivo, agenda o pedirme un <em>resumen general</em>.`;
 }
 
 // ==========================================
-// 9. HELPERS DE FECHA, BADGES Y SEGURIDAD HTML
+// 9. HELPERS DE FORMATO Y FECHAS
 // ==========================================
-function getCompanyBadgeClass(comp) {
-    if (comp === "San Cristóbal") return "badge-sc";
-    if (comp === "Sancor") return "badge-sancor";
-    if (comp === "Mercantil Andina") return "badge-ma";
-    return "badge-other-company";
+function formatDate(dateStr) {
+    if (!dateStr) return "-";
+    const clean = String(dateStr).split("T")[0];
+    const parts = clean.split("-");
+    if (parts.length !== 3) return dateStr;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function getDaysUntilDate(dateStr) {
     if (!dateStr) return null;
-    const parts = String(dateStr).split("-").map(Number);
+    const clean = String(dateStr).split("T")[0];
+    const parts = clean.split("-");
     if (parts.length !== 3) return null;
-    const target = new Date(parts[0], parts[1] - 1, parts[2]);
+    const target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
     if (isNaN(target.getTime())) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    target.setHours(0, 0, 0, 0);
-    return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((target - today) / (1000 * 60 * 60 * 24));
 }
 
 function getDaysElapsedFromDate(dateStr) {
@@ -5362,11 +5464,12 @@ function getDaysElapsedFromDate(dateStr) {
     return Math.max(0, -diff);
 }
 
-function formatDate(dateStr) {
-    if (!dateStr) return "-";
-    const parts = String(dateStr).split("-");
-    if (parts.length !== 3) return dateStr;
-    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+function getCompanyBadgeClass(company) {
+    const n = normalizeSearchText(company);
+    if (n.includes("san cristobal")) return "badge-sc";
+    if (n.includes("sancor")) return "badge-sancor";
+    if (n.includes("mercantil")) return "badge-mercantil";
+    return "badge-other-company";
 }
 
 function escapeHtml(str) { 
