@@ -1,3 +1,12 @@
+/* ============================================================
+   MUNDO PAS — Hoja de estilos única
+   Orden: variables globales → login → botones → layout
+   (topbar / sidebar) → notificaciones → contenido por vista
+   (inicio, pólizas, asegurados, siniestros, agenda, compañías,
+   comisiones, perfil) → tablas y paginación → modales →
+   bot Poli → responsive
+   ============================================================ */
+
 /* ==========================================
    VARIABLES Y ESTILOS GENERALES - MUNDO PAS
    ========================================== */
@@ -436,10 +445,6 @@ button {
 
 .nav-badge-warn {
     background: #d97706;
-}
-
-.nav-badge-agenda {
-    background: #0284c7;
 }
 
 .sidebar-backdrop {
@@ -1428,7 +1433,7 @@ button {
     color: #15803d;
 }
 
-.badge-ma {
+.badge-mercantil {
     background-color: #dbeafe;
     color: #1d4ed8;
 }
@@ -1477,15 +1482,15 @@ button {
 .siniestro-dias-resaltado {
     display: inline-flex;
     align-items: center;
-    gap: 0.28rem;
-    margin-top: 0.28rem;
-    padding: 0.18rem 0.5rem;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+    padding: 0.12rem 0.42rem;
     border-radius: 6px;
-    font-size: 0.71rem;
-    font-weight: 800;
+    font-size: 0.66rem;
+    font-weight: 500;
     background: #fef3c7;
     color: #92400e;
-    border: 1px solid #f59e0b;
+    border: 1px solid #fbbf24;
 }
 
 .siniestro-flag {
@@ -2486,4 +2491,47 @@ button {
         font-size: 0.72rem;
         padding: 0.32rem 0.6rem;
     }
+}
+
+/* =============================
+   17. SUGERENCIAS COMPAÑÍAS
+   ============================= */
+.compania-suggestions {
+    position: absolute;
+    top: calc(100% + 2px);
+    left: 0;
+    min-width: 320px;
+    max-height: 260px;
+    overflow-y: auto;
+    background: var(--bg-card, #ffffff);
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+    z-index: 30;
+}
+
+.compania-suggestion-btn {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    background: var(--bg-card, #ffffff);
+    border: none;
+    border-bottom: 1px solid #e2e8f0;
+    cursor: pointer;
+    text-align: left;
+    font-size: 0.82rem;
+    color: inherit;
+}
+
+.compania-suggestion-btn:hover {
+    background: #f1f5f9;
+}
+
+.nueva-compania-input-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 220px;
 }

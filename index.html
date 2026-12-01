@@ -443,12 +443,17 @@
                             </div>
                         </div>
 
-                        <form id="form-nueva-compania" class="filters-bar inline-form">
-                            <input type="text" id="nueva-compania-nombre" required placeholder="Nombre de la nueva compañía...">
+                        <form id="form-nueva-compania" class="filters-bar inline-form" style="position:relative; z-index:5;">
+                            <div class="nueva-compania-input-wrap">
+                                <input type="text" id="nueva-compania-nombre" required placeholder="Escribí el nombre de la compañía..." autocomplete="off" oninput="onNuevaCompaniaInput()" onfocus="onNuevaCompaniaInput()" onblur="setTimeout(hideCompaniaSuggestions, 180)">
+                                <div id="nueva-compania-suggestions" class="compania-suggestions hidden"></div>
+                            </div>
                             <input type="text" id="nueva-compania-cuit" placeholder="CUIT (Ej: 30-50000000-7)" style="max-width:175px;">
+                            <input type="text" id="nueva-compania-web" placeholder="Web principal (https://...)" style="max-width:215px;">
                             <input type="text" id="nueva-compania-codigo" placeholder="Código de PAS" style="max-width:150px;">
                             <button type="submit" class="btn-primary btn-sm"><i class="fa-solid fa-plus"></i> Agregar Compañía</button>
                         </form>
+                        <p class="muted-text" style="font-size:0.75rem; margin:0.2rem 0 0.6rem;">Al escribir aparecen las 27 compañías del catálogo con su CUIT y web; elegila de la lista o escribí una nueva y cargala a mano.</p>
 
                         <div class="companias-workspace">
                             <div class="companias-sidebar">
@@ -723,30 +728,18 @@
                             <div class="comp-section-block" style="margin-top:0.75rem; padding-top:0.75rem;">
                                 <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem;">
                                     <h4 style="margin:0;"><i class="fa-solid fa-landmark"></i> Mi CBU para comisiones</h4>
-                                    <button type="button" class="btn-secondary btn-xs" onclick="agregarFilaCbuPerfil()">
-                                        <i class="fa-solid fa-plus"></i> Agregar otro CBU
-                                    </button>
+                                    <div class="actions-cell">
+                                        <button type="button" class="btn-primary btn-xs" onclick="guardarCbusPerfil()">
+                                            <i class="fa-solid fa-floppy-disk"></i> Guardar CBUs
+                                        </button>
+                                        <button type="button" class="btn-secondary btn-xs" onclick="agregarFilaCbuPerfil()">
+                                            <i class="fa-solid fa-plus"></i> Agregar otro CBU
+                                        </button>
+                                    </div>
                                 </div>
                                 <div id="pas-cbu-list"></div>
                             </div>
 
-                            <form id="form-pas-perfil" style="margin-top:0.85rem;">
-                                <div class="form-grid">
-                                    <div class="input-group">
-                                        <label>Mi matrícula</label>
-                                        <input type="text" id="pas-matricula-input" placeholder="Ej: Matrícula SSN N° 12345">
-                                    </div>
-                                    <div class="input-group">
-                                        <label>Mi mail profesional</label>
-                                        <input type="email" id="pas-mail-input" placeholder="Ej: pas@estudioseguros.com">
-                                    </div>
-                                </div>
-                                <div style="margin-top:0.5rem;">
-                                    <button type="submit" class="btn-primary btn-xs">
-                                        <i class="fa-solid fa-floppy-disk"></i> Guardar datos de perfil
-                                    </button>
-                                </div>
-                            </form>
                         </div>
 
                         <!-- Mi Carpeta -->
@@ -926,6 +919,27 @@
         </div>
     </div>
 
+    <!-- MODAL: FACTURAS DE COMISIÓN -->
+    <div id="modal-facturas-comision" class="modal hidden">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-file-invoice"></i> <span id="facturas-comision-titulo">Facturas del período</span></h3>
+                <span class="close-btn" onclick="closeModal('modal-facturas-comision')">×</span>
+            </div>
+            <p class="muted-text" style="margin-bottom:0.6rem;">Adjuntá la factura enviada en este período para poder volver a encontrarla o verla cuando la necesites.</p>
+            <div class="inline-form" style="margin-bottom:0.85rem;">
+                <input type="file" id="factura-comision-file" accept="image/*,.pdf" style="font-size:0.78rem;">
+                <button type="button" class="btn-primary btn-xs" onclick="subirFacturaComision()">
+                    <i class="fa-solid fa-upload"></i> Adjuntar factura
+                </button>
+            </div>
+            <div id="facturas-comision-list"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn-primary btn-sm" onclick="closeModal('modal-facturas-comision')">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: TODAS LAS NOTIFICACIONES -->
     <div id="modal-notificaciones" class="modal hidden">
         <div class="modal-content modal-lg">
@@ -977,9 +991,8 @@
                     <select id="masiva-pago">
                         <option value="A confirmar / Según cartera">A confirmar / Según cartera</option>
                         <option value="Efectivo">Efectivo</option>
-                        <option value="Débito Automático (CBU)">Débito Automático (CBU)</option>
-                        <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
-                        <option value="Cupón / Pago Fácil / Rapipago">Cupón / Pago Fácil / Rapipago</option>
+                        <option value="Débito automático (CBU)">Débito automático (CBU)</option>
+                        <option value="Tarjeta de crédito">Tarjeta de crédito</option>
                     </select>
                 </div>
                 <div class="input-group">
@@ -1132,6 +1145,10 @@
                             <option value="Flota">Flota</option>
                             <option value="Seguro de vida">Seguro de vida</option>
                             <option value="Robo">Robo</option>
+                            <option value="Vida Obligatorio">Vida Obligatorio</option>
+                            <option value="Vida Colectivo">Vida Colectivo</option>
+                            <option value="Consorcio">Consorcio</option>
+                            <option value="Casco - Embarcaciones">Casco - Embarcaciones</option>
                         </select>
                     </div>
 
@@ -1148,10 +1165,8 @@
                         <label>Forma de Pago *</label>
                         <select id="pol-pago" required onchange="toggleEfectivoCobranzaBox()">
                             <option value="Efectivo">Efectivo</option>
-                            <option value="Débito Automático (CBU)">Débito Automático (CBU)</option>
-                            <option value="Tarjeta de Crédito">Tarjeta de Crédito</option>
-                            <option value="Cupón / Pago Fácil / Rapipago">Cupón / Pago Fácil / Rapipago</option>
-                            <option value="Transferencia">Transferencia</option>
+                            <option value="Débito automático (CBU)">Débito automático (CBU)</option>
+                            <option value="Tarjeta de crédito">Tarjeta de crédito</option>
                             <option value="A confirmar / Según cartera">A confirmar / Según cartera</option>
                         </select>
                     </div>
