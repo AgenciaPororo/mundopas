@@ -1823,15 +1823,18 @@ button {
 }
 
 .sticky-notes-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 0.55rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.4rem;
 }
 
 .sticky-note-card {
     position: relative;
-    min-height: 70px;
-    padding: 0.48rem 1.35rem 0.48rem 0.55rem;
+    width: fit-content;
+    max-width: 230px;
+    min-height: 0;
+    padding: 0.3rem 1.3rem 0.3rem 0.45rem;
     border-radius: 6px;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
     border: 1px solid rgba(15, 23, 42, 0.08);
@@ -2534,4 +2537,28 @@ button {
     position: relative;
     flex: 1;
     min-width: 220px;
+}
+
+/* ===== Etiquetas de asegurados ===== */
+.etiquetas-chips-wrap { display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center; margin-top:0.25rem; }
+.etiqueta-chip { display:inline-flex; align-items:center; gap:0.3rem; padding:0.15rem 0.55rem; border-radius:999px; font-size:0.72rem; font-weight:600; background:#e0e7ff; color:#3730a3; border:1px solid #c7d2fe; }
+.etiqueta-chip.etiqueta-alerta { background:#fee2e2; color:#b91c1c; border-color:#fecaca; }
+.etiqueta-chip-remove { background:none; border:none; cursor:pointer; color:inherit; font-size:0.95rem; line-height:1; padding:0 0.1rem; }
+.etiqueta-chip-remove:hover { opacity:0.7; }
+.etiqueta-preset-btn { background:#f1f5f9; border:1px dashed #94a3b8; color:#334155; border-radius:999px; padding:0.1rem 0.55rem; font-size:0.7rem; cursor:pointer; }
+.etiqueta-preset-btn:hover { background:#e2e8f0; }
+
+/* ===== Relato de siniestro desplegable ===== */
+.relato-siniestro-wrap { margin-top: 0.4rem; }
+.relato-siniestro-box {
+    margin-top: 0.35rem;
+    padding: 0.55rem 0.7rem;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 3px solid var(--primary);
+    border-radius: 6px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
 }

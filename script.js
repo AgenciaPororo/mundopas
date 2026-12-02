@@ -9,8 +9,8 @@
      3C. Compañías
      3D. Comisiones mensuales
      3E. Agenda
-     4.  Gestión de asegurados (selector compartido pol/sin)
-     5.  Gestión de pólizas
+     4.  Gestión de asegurados (etiquetas, filtro y selector compartido)
+     5.  Gestión de pólizas (cobranza efectivo, botón "Pagó" e historial)
      6.  Carga masiva desde Excel
      7.  Siniestros
      7B. Inicio: recordatorios y pedidos a compañías
@@ -78,9 +78,12 @@ const loginScreen = document.getElementById("login-screen");
 const appContainer = document.getElementById("app-container");
 const loginError = document.getElementById("login-error");
 
-if (sessionStorage.getItem("mundopas_auth") === "true") {
-    showApp();
-}
+// Auto-login diferido: se ejecuta cuando TODO el script ya fue inicializado (evita "Cannot access 'DB' before initialization")
+window.addEventListener("DOMContentLoaded", () => {
+    if (sessionStorage.getItem("mundopas_auth") === "true") {
+        showApp();
+    }
+});
 
 loginForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -165,6 +168,19 @@ function getTodayIsoLocal() {
     return `${y}-${m}-${d}`;
 }
 
+function addMonthsToIsoDate(isoDateStr, monthsToAdd = 1) {
+    const base = isoDateStr && /^\d{4}-\d{2}-\d{2}$/.test(String(isoDateStr).trim())
+        ? String(isoDateStr).trim()
+        : getTodayIsoLocal();
+    const [y, m, d] = base.split("-").map(Number);
+    const targetMonthIndex = (m - 1) + monthsToAdd;
+    const targetYear = y + Math.floor(targetMonthIndex / 12);
+    const normalizedMonth = ((targetMonthIndex % 12) + 12) % 12;
+    const lastDayOfTargetMonth = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+    const clampedDay = Math.min(d, lastDayOfTargetMonth);
+    return `${targetYear}-${String(normalizedMonth + 1).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+}
+
 // Catálogo precargado de compañías (nombre, CUIT, web principal)
 const CATALOGO_COMPANIAS = [
     { nombre: "Allianz Argentina", cuit: "30-50003721-7", web: "https://www.allianz.com.ar/" },
@@ -228,7 +244,11 @@ function defaultPasProfile() {
 const DB = {
     getClientes() {
         try {
-            return JSON.parse(localStorage.getItem("mp_clientes")) || [];
+            const list = JSON.parse(localStorage.getItem("mp_clientes")) || [];
+            return list.map(c => ({
+                ...c,
+                etiquetas: Array.isArray(c.etiquetas) ? c.etiquetas.map(t => String(t).trim()).filter(Boolean) : []
+            }));
         } catch {
             return [];
         }
@@ -252,7 +272,11 @@ const DB = {
     },
     getPolizas() {
         try {
-            return JSON.parse(localStorage.getItem("mp_polizas")) || [];
+            const list = JSON.parse(localStorage.getItem("mp_polizas")) || [];
+            return list.map(p => ({
+                ...p,
+                historialPagos: Array.isArray(p.historialPagos) ? p.historialPagos : []
+            }));
         } catch {
             return [];
         }
@@ -477,12 +501,14 @@ let siniestrosCurrentPage = 1;
 let expandedClientePolizasIds = new Set();
 let expandedClienteHistorialIds = new Set();
 let expandedSiniestroGestionesIds = new Set();
+let expandedSiniestroRelatoIds = new Set();
 let selectedPolizaIds = new Set();
 let selectedClienteIds = new Set();
 
 let tempPolizaAdjuntos = [];
 let tempSiniestroDocs = [];
 let tempSiniestroGestiones = [];
+let tempClienteEtiquetas = [];
 let draftCbusPerfil = [];
 let draftExtraLinksCompania = [];
 let draggedStickyNoteId = null;
@@ -624,6 +650,7 @@ function switchMainTab(tab) {
         renderAgendaView();
     } else if (tab === "clientes") {
         clientesCurrentPage = 1;
+        populateClienteEtiquetasFilter();
         renderClientesPage();
     } else if (tab === "companias") {
         draftExtraLinksCompania = [];
@@ -648,6 +675,7 @@ function initApp() {
     renderCompanyFiltersAndSelects();
     populateClientesSelect();
     populateRamoSelect();
+    populateClienteEtiquetasFilter();
     renderPolizas();
     renderHomeNotes();
     renderClientesPage();
@@ -819,6 +847,7 @@ function exportClientesExcel() {
             "Tipo": c.tipoCliente || "PERSONA",
             "Asegurado": c.nombre || "",
             "DNI / CUIT": c.dni || "",
+            "Etiquetas": (c.etiquetas || []).join(", "),
             "Domicilio": c.domicilio || "",
             "Teléfono": c.telefono || "",
             "Email": c.mail || "",
@@ -966,7 +995,7 @@ function syncSystemNotifications() {
     DB.getPolizas().forEach(p => {
         if (isCobranzaVenceHoy(p)) {
             pushNotification({
-                eventKey: `COB_HOY_${todayKey}_${p.id}`,
+                eventKey: `COB_HOY_${todayKey}_${p.id}_${getEffectiveCobranzaDate(p)}`,
                 tipo: "Cobranza Efectivo",
                 mensaje: `Póliza #${p.numero} de ${p.clienteNombre} (${p.compania}) en efectivo — Vence hoy.`
             });
@@ -1124,7 +1153,14 @@ function renderInicioClosableNotices() {
                         <i class="fa-solid fa-money-bill-transfer"></i> Avisos de Cobranza en Efectivo (${cobranzas.length})
                     </div>
                     <div class="closable-notice-items">
-                        ${cobranzas.map(p => `• <strong>${escapeHtml(p.clienteNombre)}</strong> — Póliza #${escapeHtml(p.numero)} (${escapeHtml(p.compania)}) • Vto: ${formatDate(getEffectiveCobranzaDate(p))}`).join("<br>")}
+                        ${cobranzas.map(p => `
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.25rem;">
+                                <span>• <strong>${escapeHtml(p.clienteNombre)}</strong> — Póliza #${escapeHtml(p.numero)} (${escapeHtml(p.compania)}) • Vto: <strong>${formatDate(getEffectiveCobranzaDate(p))}</strong></span>
+                                <button type="button" class="btn-secondary btn-mini-action" onclick="marcarCobranzaEfectivoPagada('${p.id}')" title="Marcar como pagada y programar aviso al mes siguiente">
+                                    <i class="fa-solid fa-check"></i> Pagó
+                                </button>
+                            </div>
+                        `).join("")}
                     </div>
                 </div>
                 <div class="actions-cell">
@@ -1426,7 +1462,6 @@ document.getElementById("form-nueva-compania").addEventListener("submit", (e) =>
     const codigoPas = inputCodigo.value.trim();
     if (!nombre) return;
 
-    // Si el nombre coincide con una del catálogo, completar CUIT y web que falten
     const catMatch = CATALOGO_COMPANIAS.find(c => normalizeSearchText(c.nombre) === normalizeSearchText(nombre));
     const finalCuit = cuit || (catMatch ? catMatch.cuit : "");
     const finalWeb = web || (catMatch ? catMatch.web : "");
@@ -1847,9 +1882,9 @@ function renderCompaniasWorkspace() {
         </div>
 
         <div class="comp-section-block">
-            <h4><i class="fa-solid fa-note-sticky"></i> Papelitos de Notas <span class="muted-text" style="font-weight:400;">(Arrastrá para intercambiar lugar)</span></h4>
+            <h4><i class="fa-solid fa-note-sticky"></i> Papelitos de Notas <span class="muted-text" style="font-weight:400;">(Se ajustan al texto • Arrastrá para intercambiar lugar)</span></h4>
             <div class="inline-form" style="margin-bottom:0.65rem;">
-                <input type="text" id="comp-nueva-nota-input" placeholder='Pegar un papelito: ej. "Uber" o "Mejor costo en autos"...'>
+                <input type="text" id="comp-nueva-nota-input" placeholder='Pegar un papelito: ej. "Uber" o "Mejor costo en autos"...' onkeydown="if(event.key==='Enter'){event.preventDefault(); agregarNotaRank('${escapeAttr(activeComp)}');}">
                 <button type="button" class="btn-secondary btn-xs" onclick="agregarNotaRank('${escapeAttr(activeComp)}')">
                     <i class="fa-solid fa-plus"></i> Pegar Nota
                 </button>
@@ -2157,11 +2192,8 @@ function renderComisionesView() {
 
         const estadoBtnHtml = entry.enviada
             ? `
-                <button type="button" class="btn-secondary btn-xs" onclick="cancelarEnvioComision('${escapeAttr(comp)}', '${year}', ${m})" title="Hacé clic para cancelar el envío y volver a Pendiente">
+                <button type="button" class="btn-secondary btn-xs" onclick="cancelarEnvioComision('${escapeAttr(comp)}', '${year}', ${m})" title="Hacé clic y cancelá el envío">
                     <i class="fa-solid fa-check"></i> Enviada
-                </button>
-                <button type="button" class="btn-outline-xs" style="color:#b91c1c; border-color:#fecaca;" onclick="cancelarEnvioComision('${escapeAttr(comp)}', '${year}', ${m})" title="Cancelar envío">
-                    <i class="fa-solid fa-xmark"></i> Cancelar envío
                 </button>
             `
             : `
@@ -2624,7 +2656,7 @@ function renderAgendaView() {
 }
 
 // ==========================================
-// 4. GESTIÓN DE ASEGURADOS
+// 4. GESTIÓN DE ASEGURADOS (ETIQUETAS + FILTRO + SELECTOR COMPARTIDO)
 // ==========================================
 function isClienteIncompleto(c) {
     return !c.domicilio || !c.domicilio.trim() ||
@@ -2638,6 +2670,96 @@ function getFaltantesCliente(c) {
     if (!c.telefono || !c.telefono.trim()) faltan.push("Teléfono");
     if (!c.mail || !c.mail.trim()) faltan.push("Email");
     return faltan;
+}
+
+function getAllClienteEtiquetas() {
+    const set = new Map();
+    ["No paga"].forEach(preset => {
+        set.set(normalizeSearchText(preset), preset);
+    });
+    DB.getClientes().forEach(c => {
+        (c.etiquetas || []).forEach(tag => {
+            const clean = String(tag || "").trim();
+            if (!clean) return;
+            const key = normalizeSearchText(clean);
+            if (!set.has(key)) set.set(key, clean);
+        });
+    });
+    return Array.from(set.values()).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+}
+
+function populateClienteEtiquetasFilter() {
+    const sel = document.getElementById("filter-cliente-etiqueta");
+    if (!sel) return;
+    const prev = sel.value || "TODAS";
+    const allTags = getAllClienteEtiquetas();
+    sel.innerHTML = `<option value="TODAS">Todas las etiquetas</option>`;
+    allTags.forEach(tag => {
+        const opt = document.createElement("option");
+        opt.value = tag;
+        opt.textContent = tag;
+        if (normalizeSearchText(tag) === normalizeSearchText(prev)) opt.selected = true;
+        sel.appendChild(opt);
+    });
+}
+
+function renderClienteEtiquetasModal() {
+    const selectedWrap = document.getElementById("cli-etiquetas-seleccionadas");
+    const suggestedBar = document.getElementById("cli-etiquetas-existentes-bar");
+    if (!selectedWrap || !suggestedBar) return;
+
+    if (tempClienteEtiquetas.length === 0) {
+        selectedWrap.innerHTML = `<span class="muted-text" style="font-size:0.74rem;">Sin etiquetas asignadas a este asegurado.</span>`;
+    } else {
+        selectedWrap.innerHTML = tempClienteEtiquetas.map((tag, idx) => {
+            const isAlert = normalizeSearchText(tag).includes("no paga") || normalizeSearchText(tag).includes("moros");
+            return `
+                <span class="etiqueta-chip ${isAlert ? "etiqueta-alerta" : ""}">
+                    <i class="fa-solid fa-tag"></i> ${escapeHtml(tag)}
+                    <button type="button" class="etiqueta-chip-remove" onclick="quitarEtiquetaClienteModal(${idx})" title="Quitar etiqueta">×</button>
+                </span>
+            `;
+        }).join("");
+    }
+
+    const existingTags = getAllClienteEtiquetas().filter(tag =>
+        !tempClienteEtiquetas.some(t => normalizeSearchText(t) === normalizeSearchText(tag))
+    );
+
+    if (existingTags.length === 0) {
+        suggestedBar.innerHTML = "";
+    } else {
+        suggestedBar.innerHTML = `<span class="muted-text" style="font-size:0.71rem;">Disponibles:</span>` + existingTags.map(tag => `
+            <button type="button" class="etiqueta-preset-btn" onclick="agregarEtiquetaRapidaClienteModal('${escapeAttr(tag)}')">
+                + ${escapeHtml(tag)}
+            </button>
+        `).join("");
+    }
+}
+
+function agregarEtiquetaClienteModal() {
+    const inp = document.getElementById("cli-nueva-etiqueta");
+    if (!inp) return;
+    const raw = inp.value.trim();
+    if (!raw) return;
+    agregarEtiquetaRapidaClienteModal(raw);
+    inp.value = "";
+    inp.focus();
+}
+
+function agregarEtiquetaRapidaClienteModal(tagName) {
+    const clean = String(tagName || "").trim();
+    if (!clean) return;
+    const exists = tempClienteEtiquetas.some(t => normalizeSearchText(t) === normalizeSearchText(clean));
+    if (!exists) {
+        tempClienteEtiquetas.push(clean);
+        renderClienteEtiquetasModal();
+    }
+}
+
+function quitarEtiquetaClienteModal(idx) {
+    tempClienteEtiquetas.splice(idx, 1);
+    renderClienteEtiquetasModal();
 }
 
 function setClientIncompleteFilter(checked) {
@@ -2659,10 +2781,15 @@ if (searchClientesPageEl) {
 
 function getFilteredClientesPage() {
     const onlyIncomplete = document.getElementById("filter-only-incomplete-page")?.checked || false;
+    const selectedTag = document.getElementById("filter-cliente-etiqueta")?.value || "TODAS";
     const term = normalizeSearchText(document.getElementById("search-clientes-page")?.value || "");
 
     let clientes = DB.getClientes().sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     if (onlyIncomplete) clientes = clientes.filter(isClienteIncompleto);
+    if (selectedTag !== "TODAS") {
+        const tagNorm = normalizeSearchText(selectedTag);
+        clientes = clientes.filter(c => (c.etiquetas || []).some(t => normalizeSearchText(t) === tagNorm));
+    }
     if (term) {
         clientes = clientes.filter(c =>
             normalizeSearchText(c.nombre).includes(term) ||
@@ -2670,7 +2797,8 @@ function getFilteredClientesPage() {
             normalizeSearchText(c.nota).includes(term) ||
             normalizeSearchText(c.domicilio).includes(term) ||
             normalizeSearchText(c.mail).includes(term) ||
-            normalizeSearchText(c.telefono).includes(term)
+            normalizeSearchText(c.telefono).includes(term) ||
+            (c.etiquetas || []).some(t => normalizeSearchText(t).includes(term))
         );
     }
     return clientes;
@@ -2835,6 +2963,7 @@ function eliminarClientesSeleccionados() {
     selectedClienteIds.clear();
     updateClientesSelectedCount();
     populateClientesSelect();
+    populateClienteEtiquetasFilter();
     renderClientesPage();
     renderPolizas();
     renderSiniestros();
@@ -2844,6 +2973,7 @@ function eliminarClientesSeleccionados() {
 }
 
 function renderClientesPage() {
+    populateClienteEtiquetasFilter();
     const tbody = document.getElementById("clientes-page-tbody");
     if (!tbody) return;
     const allClientes = getFilteredClientesPage();
@@ -2865,6 +2995,12 @@ function renderClientesPage() {
         const tipoBadge = c.tipoCliente === "EMPRESA"
             ? ` <span class="badge badge-info">Empresa</span>`
             : "";
+        const etiquetasHtml = (c.etiquetas && c.etiquetas.length > 0)
+            ? `<div class="etiquetas-chips-wrap">${c.etiquetas.map(tag => {
+                const isAlert = normalizeSearchText(tag).includes("no paga") || normalizeSearchText(tag).includes("moros");
+                return `<span class="etiqueta-chip ${isAlert ? "etiqueta-alerta" : ""}"><i class="fa-solid fa-tag"></i> ${escapeHtml(tag)}</span>`;
+            }).join("")}</div>`
+            : "";
         const estadoHtml = faltantes.length > 0
             ? `<div style="margin-top:0.2rem;"><span class="badge badge-warn"><i class="fa-solid fa-triangle-exclamation"></i> Incompleto — Falta: ${faltantes.join(", ")}</span></div>`
             : `<div style="margin-top:0.2rem;"><span class="badge badge-auto"><i class="fa-solid fa-check"></i> Datos completos</span></div>`;
@@ -2880,6 +3016,7 @@ function renderClientesPage() {
             </td>
             <td>
                 <strong>${escapeHtml(c.nombre)}</strong>${tipoBadge}
+                ${etiquetasHtml}
                 ${estadoHtml}
                 ${notaHtml}
             </td>
@@ -2919,6 +3056,9 @@ function openClienteModal(clienteId = null) {
     const form = document.getElementById("form-cliente");
     form.reset();
     document.getElementById("cli-id").value = "";
+    const nuevaEtiquetaInp = document.getElementById("cli-nueva-etiqueta");
+    if (nuevaEtiquetaInp) nuevaEtiquetaInp.value = "";
+    tempClienteEtiquetas = [];
     const polSection = document.getElementById("cliente-polizas-section");
     const polList = document.getElementById("cliente-polizas-list");
 
@@ -2957,102 +3097,220 @@ function openClienteModal(clienteId = null) {
             document.getElementById("cli-telefono").value = c.telefono || "";
             document.getElementById("cli-mail").value = c.mail || "";
             document.getElementById("cli-nota").value = c.nota || "";
+            tempClienteEtiquetas = Array.isArray(c.etiquetas) ? [...c.etiquetas] : [];
 
             polSection.classList.remove("hidden");
             polList.innerHTML = getClienteVigentesYHistorialHtml(c.id);
-            document.getElementById("btn-nueva-poliza-cliente").onclick = () => {
-                closeModal("modal-cliente");
-                openPolizaModal(null, c.id);
-            };
+            const btnNewPol = document.getElementById("btn-nueva-poliza-cliente");
+            if (btnNewPol) {
+                btnNewPol.onclick = () => {
+                    closeModal("modal-cliente");
+                    openPolizaModal(null, c.id);
+                };
+            }
         }
     } else {
         document.getElementById("modal-cliente-title").innerHTML = `<i class="fa-solid fa-user-plus"></i> Nuevo Asegurado`;
         document.getElementById("cli-tipo").value = "PERSONA";
         toggleClienteTipoFields();
         polSection.classList.add("hidden");
+        polList.innerHTML = "";
     }
 
+    renderClienteEtiquetasModal();
     openModal("modal-cliente");
 }
 
 document.getElementById("form-cliente").addEventListener("submit", (e) => {
     e.preventDefault();
     const existingId = document.getElementById("cli-id").value;
-    const tipo = document.getElementById("cli-tipo").value || "PERSONA";
+    const tipoCliente = document.getElementById("cli-tipo")?.value || "PERSONA";
 
-    let nombreFormateado = "";
-    let dniCuit = "";
+    let nombre = "";
+    let dni = "";
     let apellido = "";
     let primerNombre = "";
     let razonSocial = "";
 
-    if (tipo === "EMPRESA") {
+    if (tipoCliente === "EMPRESA") {
         razonSocial = document.getElementById("cli-razon-social").value.trim().toUpperCase();
-        dniCuit = document.getElementById("cli-cuit").value.trim();
-        if (!razonSocial || !dniCuit) {
+        dni = document.getElementById("cli-cuit").value.trim();
+        if (!razonSocial || !dni) {
             alert("Completá la Razón Social y el CUIT de la empresa.");
             return;
         }
-        nombreFormateado = razonSocial;
+        nombre = razonSocial;
     } else {
         apellido = document.getElementById("cli-apellido").value.trim().toUpperCase();
         primerNombre = document.getElementById("cli-primer-nombre").value.trim().toUpperCase();
-        dniCuit = document.getElementById("cli-dni").value.trim();
-        if (!apellido || !primerNombre || !dniCuit) {
-            alert("Completá Apellido, Nombre y DNI/CUIT.");
+        dni = document.getElementById("cli-dni").value.trim();
+        if (!apellido || !primerNombre || !dni) {
+            alert("Completá Apellido, Nombre y DNI / CUIT del asegurado.");
             return;
         }
-        nombreFormateado = `${apellido}, ${primerNombre}`;
+        nombre = `${apellido}, ${primerNombre}`;
     }
 
-    const clienteData = {
+    const domicilio = document.getElementById("cli-domicilio").value.trim();
+    const telefono = document.getElementById("cli-telefono").value.trim();
+    const mail = document.getElementById("cli-mail").value.trim();
+    const nota = document.getElementById("cli-nota").value.trim();
+
+    const pendingTagInput = document.getElementById("cli-nueva-etiqueta")?.value.trim();
+    if (pendingTagInput && !tempClienteEtiquetas.some(t => normalizeSearchText(t) === normalizeSearchText(pendingTagInput))) {
+        tempClienteEtiquetas.push(pendingTagInput);
+    }
+
+    const clienteObj = {
         id: existingId || nextUid("CLI"),
-        tipoCliente: tipo,
+        tipoCliente,
+        nombre,
         apellido,
         primerNombre,
         razonSocial,
-        nombre: nombreFormateado,
-        dni: dniCuit,
-        domicilio: document.getElementById("cli-domicilio").value.trim(),
-        telefono: document.getElementById("cli-telefono").value.trim(),
-        mail: document.getElementById("cli-mail").value.trim(),
-        nota: document.getElementById("cli-nota").value.trim()
+        dni,
+        domicilio,
+        telefono,
+        mail,
+        nota,
+        etiquetas: [...tempClienteEtiquetas]
     };
 
-    DB.upsertCliente(clienteData);
+    DB.upsertCliente(clienteObj);
 
-    const polizas = DB.getPolizas().map(p => {
-        if (p.clienteId === clienteData.id) {
+    const allPolizas = DB.getPolizas().map(p => {
+        if (p.clienteId === clienteObj.id) {
             return {
                 ...p,
-                clienteNombre: clienteData.nombre,
-                clienteDni: clienteData.dni,
-                clienteDomicilio: clienteData.domicilio,
-                clienteTelefono: clienteData.telefono,
-                clienteMail: clienteData.mail,
-                clienteNota: clienteData.nota
+                clienteNombre: clienteObj.nombre,
+                clienteDni: clienteObj.dni,
+                clienteDomicilio: clienteObj.domicilio,
+                clienteTelefono: clienteObj.telefono,
+                clienteMail: clienteObj.mail
             };
         }
         return p;
     });
-    DB.saveAllPolizas(polizas);
+    DB.saveAllPolizas(allPolizas);
 
     closeModal("modal-cliente");
-    populateClientesSelect(clienteData.id);
-    renderPolizas();
+    populateClientesSelect(clienteObj.id);
+    populateClienteEtiquetasFilter();
     renderClientesPage();
+    renderPolizas();
+    renderSiniestros();
     syncSystemNotifications();
     renderInicioClosableNotices();
 });
 
+// Selector compartido de asegurado para modales de Póliza y Siniestro
+function createClientePicker(cfg) {
+    const getAll = () => DB.getClientes().slice().sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+
+    function setHint(text) {
+        const hint = document.getElementById(cfg.hintId);
+        if (hint) hint.textContent = text;
+    }
+
+    function renderList(clientes, autoSelectIfSingle = false) {
+        const sel = document.getElementById(cfg.selectId);
+        if (!sel) return;
+        sel.innerHTML = "";
+
+        if (clientes.length === 0) {
+            sel.classList.add("hidden");
+            setHint("No se encontraron asegurados con ese nombre o DNI/CUIT.");
+            return;
+        }
+
+        clientes.forEach(c => {
+            const opt = document.createElement("option");
+            opt.value = c.id;
+            opt.textContent = `${c.nombre} — DNI/CUIT: ${c.dni}`;
+            sel.appendChild(opt);
+        });
+
+        sel.classList.remove("hidden");
+        if (autoSelectIfSingle && clientes.length === 1) {
+            sel.value = clientes[0].id;
+            setHint(`Seleccionado: ${clientes[0].nombre} (${clientes[0].dni})`);
+            cfg.onSelect(clientes[0].id);
+        } else {
+            setHint(`${clientes.length} coincidencia(s). Hacé clic en una para elegir.`);
+        }
+    }
+
+    function populate(selectedId = "") {
+        const sel = document.getElementById(cfg.selectId);
+        const searchInp = document.getElementById(cfg.searchId);
+        if (!sel) return;
+
+        if (selectedId) {
+            const found = getAll().find(c => c.id === selectedId);
+            if (found) {
+                if (searchInp) searchInp.value = `${found.nombre} (${found.dni})`;
+                renderList([found], true);
+                return;
+            }
+        }
+
+        if (searchInp) searchInp.value = "";
+        sel.innerHTML = "";
+        sel.classList.add("hidden");
+        setHint("Escriba nombre o DNI/CUIT para mostrar coincidencias.");
+    }
+
+    function filter() {
+        const q = normalizeSearchText(document.getElementById(cfg.searchId)?.value || "");
+        if (!q) {
+            const sel = document.getElementById(cfg.selectId);
+            if (sel) { sel.innerHTML = ""; sel.classList.add("hidden"); }
+            setHint("Escriba nombre o DNI/CUIT para mostrar coincidencias.");
+            return;
+        }
+        const matches = getAll().filter(c =>
+            normalizeSearchText(c.nombre).includes(q) || normalizeSearchText(c.dni).includes(q)
+        );
+        renderList(matches, true);
+    }
+
+    function onSelect() {
+        const sel = document.getElementById(cfg.selectId);
+        const searchInp = document.getElementById(cfg.searchId);
+        const id = sel ? sel.value : "";
+        if (id && searchInp) {
+            const found = getAll().find(c => c.id === id);
+            if (found) {
+                searchInp.value = `${found.nombre} (${found.dni})`;
+                setHint(`Seleccionado: ${found.nombre} (${found.dni})`);
+            }
+        }
+        cfg.onSelect(id);
+    }
+
+    return { populate, filter, onSelect };
+}
+
+const polizaClientePicker = createClientePicker({
+    selectId: "pol-cliente",
+    searchId: "pol-cliente-search",
+    hintId: "pol-cliente-hint",
+    onSelect: (id) => populateRenuevaDeSelect(id, document.getElementById("pol-id")?.value || "")
+});
+
+const populateClientesSelect = (id = "") => polizaClientePicker.populate(id);
+const filterPolizaClienteOptions = () => polizaClientePicker.filter();
+const onSelectPolizaCliente = () => polizaClientePicker.onSelect();
+
 // ==========================================
-// 5. GESTIÓN DE PÓLIZAS
+// 5. GESTIÓN DE PÓLIZAS + COBRANZA EN EFECTIVO ("PAGÓ" + MES SIGUIENTE + HISTORIAL)
 // ==========================================
 function populateRamoSelect(selectedRamo = "Automotor") {
     const sel = document.getElementById("pol-ramo");
     if (!sel) return;
     sel.innerHTML = "";
-    RAMOS_LISTA.forEach(r => {
+    const extra = selectedRamo && !RAMOS_LISTA.includes(selectedRamo) ? [selectedRamo] : [];
+    [...RAMOS_LISTA, ...extra].forEach(r => {
         const opt = document.createElement("option");
         opt.value = r;
         opt.textContent = r;
@@ -3064,146 +3322,96 @@ function populateRamoSelect(selectedRamo = "Automotor") {
 function populateRenuevaDeSelect(clienteId, currentPolizaId = "", selectedRenuevaId = "") {
     const sel = document.getElementById("pol-renueva-de");
     if (!sel) return;
-    const candidatos = DB.getPolizas().filter(p =>
-        p.id !== currentPolizaId && (!clienteId || p.clienteId === clienteId)
-    );
     sel.innerHTML = `<option value="">No (Póliza nueva / sin hilo)</option>`;
-    candidatos.forEach(p => {
+    if (!clienteId) return;
+
+    const candidates = DB.getPolizas().filter(p => p.clienteId === clienteId && p.id !== currentPolizaId);
+    candidates.forEach(p => {
         const opt = document.createElement("option");
         opt.value = p.id;
-        opt.textContent = `Renueva Póliza #${p.numero} (${p.compania} • ${p.ramo || "Riesgo"} • Vto ${formatDate(p.finVigencia)})`;
+        const st = getPolizaVigenciaStatus(p);
+        opt.textContent = `#${p.numero} — ${p.compania} (${p.ramo || "Riesgo"}) [${st}]`;
         if (p.id === selectedRenuevaId) opt.selected = true;
         sel.appendChild(opt);
     });
 }
 
-function onRamoChange() {
-    const ramo = document.getElementById("pol-ramo").value;
-    const isVehiculo = ["Automotor", "Motovehículo", "Flota"].includes(ramo);
-    const isInmueble = ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo);
-
-    document.getElementById("fields-vehiculo").classList.toggle("hidden", !isVehiculo);
-    document.getElementById("fields-inmueble").classList.toggle("hidden", !isInmueble);
-    document.getElementById("fields-otro-ramo").classList.toggle("hidden", isVehiculo || isInmueble);
+function isVehiculoRamo(ramo) {
+    const r = normalizeSearchText(ramo);
+    return r.includes("automotor") || r.includes("moto") || r.includes("flota") || r.includes("auto");
 }
 
-function toggleEfectivoCobranzaBox() {
-    const pago = document.getElementById("pol-pago").value;
-    const isEfectivo = normalizeSearchText(pago).includes("efectivo");
-    document.getElementById("box-efectivo-cobranza").classList.toggle("hidden", !isEfectivo);
+function isInmuebleRamo(ramo) {
+    const r = normalizeSearchText(ramo);
+    return r.includes("hogar") || r.includes("combinado") || r.includes("comercio") ||
+           r.includes("incendio") || r.includes("consorcio") || r.includes("robo");
+}
+
+function onRamoChange() {
+    const ramo = document.getElementById("pol-ramo").value;
+    document.getElementById("fields-vehiculo").classList.toggle("hidden", !isVehiculoRamo(ramo));
+    document.getElementById("fields-inmueble").classList.toggle("hidden", !isInmuebleRamo(ramo));
+    document.getElementById("fields-otro-ramo").classList.toggle("hidden", isVehiculoRamo(ramo) || isInmuebleRamo(ramo));
 }
 
 function toggleAnulacionFields() {
     const estado = document.getElementById("pol-estado").value;
     const isAnulada = estado === "ANULADA";
     document.getElementById("anulacion-motivo-group").classList.toggle("hidden", !isAnulada);
-    const fechaInput = document.getElementById("pol-fecha-anulacion");
-    fechaInput.classList.toggle("hidden", !isAnulada);
-    if (isAnulada && !fechaInput.value) {
-        fechaInput.value = getTodayIsoLocal();
+    document.getElementById("pol-fecha-anulacion").classList.toggle("hidden", !isAnulada);
+    if (isAnulada && !document.getElementById("pol-fecha-anulacion").value) {
+        document.getElementById("pol-fecha-anulacion").value = getTodayIsoLocal();
     }
 }
 
-// ---- Selector de asegurado compartido (Pólizas "pol" / Siniestros "sin") ----
-const CLIENTE_PICKER_HINT = "Escriba el nombre o DNI/CUIT del asegurado para mostrar coincidencias.";
-
-function setClientePickerHint(prefix, text) {
-    const hint = document.getElementById(`${prefix}-cliente-hint`);
-    if (hint) {
-        hint.textContent = text;
-        hint.classList.remove("hidden");
-    }
+function toggleEfectivoCobranzaBox() {
+    const pago = document.getElementById("pol-pago")?.value || "";
+    const box = document.getElementById("box-efectivo-cobranza");
+    if (!box) return;
+    const isEfectivo = normalizeSearchText(pago).includes("efectivo");
+    box.classList.toggle("hidden", !isEfectivo);
 }
 
-function populateClientePicker(prefix, selectedId = "") {
-    const select = document.getElementById(`${prefix}-cliente`);
-    const searchInput = document.getElementById(`${prefix}-cliente-search`);
-    const clientes = DB.getClientes().sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
-
-    select.innerHTML = "";
-    clientes.forEach(c => {
-        const opt = document.createElement("option");
-        opt.value = c.id;
-        opt.textContent = `${c.nombre} — DNI/CUIT: ${c.dni}`;
-        opt.dataset.search = normalizeSearchText(`${c.nombre} ${c.dni}`);
-        if (c.id === selectedId) {
-            opt.selected = true;
-            if (searchInput) searchInput.value = c.nombre;
-        }
-        select.appendChild(opt);
-    });
-
-    select.value = selectedId || "";
-    if (selectedId) {
-        select.classList.add("hidden");
-        const c = clientes.find(item => item.id === selectedId);
-        setClientePickerHint(prefix, c ? `Seleccionado: ${c.nombre} (${c.dni})` : CLIENTE_PICKER_HINT);
-    } else {
-        if (searchInput) searchInput.value = "";
-        select.classList.add("hidden");
-        setClientePickerHint(prefix, CLIENTE_PICKER_HINT);
-    }
-}
-
-function filterClientePickerOptions(prefix) {
-    const term = normalizeSearchText(document.getElementById(`${prefix}-cliente-search`).value);
-    const select = document.getElementById(`${prefix}-cliente`);
-
-    if (!term) {
-        select.classList.add("hidden");
-        select.value = "";
-        setClientePickerHint(prefix, CLIENTE_PICKER_HINT);
+function renderPolizaAdjuntosTemp() {
+    const listEl = document.getElementById("pol-adjuntos-list");
+    if (!listEl) return;
+    if (tempPolizaAdjuntos.length === 0) {
+        listEl.innerHTML = `<span class="muted-text">Sin adjuntos en esta póliza.</span>`;
         return;
     }
-
-    select.classList.remove("hidden");
-    let visibleCount = 0;
-    Array.from(select.options).forEach(opt => {
-        const match = (opt.dataset.search || normalizeSearchText(opt.textContent)).includes(term);
-        opt.hidden = !match;
-        if (match) visibleCount++;
-    });
-
-    setClientePickerHint(prefix, visibleCount === 0
-        ? "No se encontraron asegurados con ese nombre o DNI."
-        : "Haga clic sobre el asegurado en la lista para seleccionarlo.");
+    listEl.innerHTML = tempPolizaAdjuntos.map((att, idx) => {
+        const isImg = (att.tipo || "").startsWith("image/") || (att.dataUrl || "").startsWith("data:image/");
+        return `
+            <div class="attachment-row">
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                    ${isImg && att.dataUrl ? `<img src="${att.dataUrl}" class="attachment-thumb" alt="${escapeAttr(att.nombre)}">` : `<i class="fa-regular fa-file"></i>`}
+                    <div>
+                        <strong>${escapeHtml(att.nombre)}</strong>
+                        <div class="muted-text" style="font-size:0.7rem;">${escapeHtml(att.tamano || "")}</div>
+                    </div>
+                </div>
+                <div class="actions-cell">
+                    ${att.dataUrl ? `<button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(att.nombre)}', '${escapeAttr(att.dataUrl)}', '${escapeAttr(att.tipo || "")}', '${escapeAttr(att.nombre)}')">Ver</button>` : ""}
+                    <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="quitarAdjuntoPolizaTemp(${idx})">×</button>
+                </div>
+            </div>
+        `;
+    }).join("");
 }
 
-function handleClientePicked(prefix) {
-    const select = document.getElementById(`${prefix}-cliente`);
-    const opt = select.options[select.selectedIndex];
-    if (!opt || opt.hidden || !opt.value) return null;
-    const cliente = DB.getClientes().find(c => c.id === opt.value);
-    if (!cliente) return null;
-
-    document.getElementById(`${prefix}-cliente-search`).value = cliente.nombre;
-    select.classList.add("hidden");
-    setClientePickerHint(prefix, `Seleccionado: ${cliente.nombre} (${cliente.dni})`);
-    return cliente;
+function quitarAdjuntoPolizaTemp(idx) {
+    tempPolizaAdjuntos.splice(idx, 1);
+    renderPolizaAdjuntosTemp();
 }
 
-function populateClientesSelect(selectedId = "") {
-    populateClientePicker("pol", selectedId);
-    if (selectedId) {
-        populateRenuevaDeSelect(selectedId, document.getElementById("pol-id").value);
+function agregarAdjuntosPolizaTemp() {
+    const inp = document.getElementById("pol-adjuntos-input");
+    if (!inp || !inp.files.length) {
+        alert("Seleccioná uno o más archivos para adjuntar.");
+        return;
     }
-}
-
-function filterPolizaClienteOptions() {
-    filterClientePickerOptions("pol");
-}
-
-function onSelectPolizaCliente() {
-    const cliente = handleClientePicked("pol");
-    if (cliente) {
-        populateRenuevaDeSelect(cliente.id, document.getElementById("pol-id").value);
-    }
-}
-
-function readFilesAsAttachments(fileList, targetArray, renderCallback) {
+    const files = Array.from(inp.files);
     const maxBytes = 2.5 * 1024 * 1024;
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
 
     files.forEach(file => {
         const sizeLabel = file.size < 1024 * 1024
@@ -3213,167 +3421,135 @@ function readFilesAsAttachments(fileList, targetArray, renderCallback) {
         if (file.size <= maxBytes) {
             const reader = new FileReader();
             reader.onload = function (evt) {
-                targetArray.push({
-                    id: nextUid("ATT"),
+                tempPolizaAdjuntos.push({
+                    id: nextUid("PATT"),
                     nombre: file.name,
                     tipo: file.type || "archivo",
                     tamano: sizeLabel,
                     dataUrl: evt.target.result
                 });
-                renderCallback();
+                renderPolizaAdjuntosTemp();
             };
             reader.readAsDataURL(file);
         } else {
-            targetArray.push({
-                id: nextUid("ATT"),
+            tempPolizaAdjuntos.push({
+                id: nextUid("PATT"),
                 nombre: file.name,
                 tipo: file.type || "archivo",
                 tamano: `${sizeLabel} (sin vista previa)`,
                 dataUrl: ""
             });
-            renderCallback();
+            renderPolizaAdjuntosTemp();
         }
     });
-}
 
-function agregarAdjuntosPolizaTemp() {
-    const inp = document.getElementById("pol-adjuntos-input");
-    if (!inp || !inp.files.length) {
-        alert("Seleccioná uno o más archivos (fotos del auto, factura de bici, etc.).");
-        return;
-    }
-    readFilesAsAttachments(inp.files, tempPolizaAdjuntos, renderTempPolizaAdjuntos);
     inp.value = "";
 }
 
-function eliminarAdjuntoPolizaTemp(id) {
-    tempPolizaAdjuntos = tempPolizaAdjuntos.filter(a => a.id !== id);
-    renderTempPolizaAdjuntos();
-}
-
-// ---- Renderizador de adjuntos temporales compartido (Pólizas y Siniestros) ----
-function renderTempAttachmentList(arr, boxId, fileIcon, deleteFnName) {
-    const box = document.getElementById(boxId);
-    if (!box) return;
-    if (arr.length === 0) {
-        box.innerHTML = `<span class="muted-text">Sin archivos adjuntos cargados.</span>`;
-        return;
-    }
-    box.innerHTML = arr.map(a => {
-        const isImg = String(a.tipo || "").startsWith("image/") && a.dataUrl;
-        return `
-            <div class="attachment-row">
-                <div style="display:flex; align-items:center; gap:0.5rem;">
-                    ${isImg ? `<img src="${a.dataUrl}" class="attachment-thumb" alt="">` : `<i class="${fileIcon}"></i>`}
-                    <div>
-                        <strong>${escapeHtml(a.nombre)}</strong>
-                        <div class="muted-text" style="font-size:0.7rem;">${escapeHtml(a.tamano || "")}</div>
-                    </div>
-                </div>
-                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="${deleteFnName}('${a.id}')">
-                    <i class="fa-solid fa-trash"></i>
-                </button>
-            </div>
-        `;
-    }).join("");
-}
-
-function renderTempPolizaAdjuntos() {
-    renderTempAttachmentList(tempPolizaAdjuntos, "pol-adjuntos-list", "fa-regular fa-file", "eliminarAdjuntoPolizaTemp");
-}
-
-function openPolizaModal(polizaId = null, prefillClienteId = "") {
-    renderCompanyFiltersAndSelects();
+function openPolizaModal(polizaId = null, preselectedClienteId = null) {
     const form = document.getElementById("form-poliza");
     form.reset();
     document.getElementById("pol-id").value = "";
+    renderCompanyFiltersAndSelects();
     tempPolizaAdjuntos = [];
 
     if (polizaId) {
         const p = DB.getPolizas().find(item => item.id === polizaId);
-        if (!p) return;
+        if (p) {
+            document.getElementById("modal-poliza-title").innerHTML = `<i class="fa-solid fa-pen"></i> Editar Póliza #${escapeHtml(p.numero)}`;
+            document.getElementById("pol-id").value = p.id;
+            populateClientesSelect(p.clienteId);
+            document.getElementById("pol-compania").value = p.compania;
+            document.getElementById("pol-numero").value = p.numero;
+            const ramoVal = p.ramo || (p.bien && p.bien.tipo) || "Automotor";
+            populateRamoSelect(ramoVal);
+            populateRenuevaDeSelect(p.clienteId, p.id, p.renuevaDeId || "");
+            document.getElementById("pol-pago").value = p.pago || "Efectivo";
+            document.getElementById("pol-nota").value = p.nota || "";
+            document.getElementById("pol-inicio").value = p.inicioVigencia || "";
+            document.getElementById("pol-fin").value = p.finVigencia || "";
+            document.getElementById("pol-vencimiento-efectivo").value = p.vencimientoEfectivo || "";
+            document.getElementById("pol-aviso-efectivo").checked = p.avisoCobranzaActivo !== false;
+            document.getElementById("pol-nota-cobranza").value = p.notaCobranza || "";
+            document.getElementById("pol-no-auto").checked = !!p.noRenovacionAuto;
 
-        document.getElementById("modal-poliza-title").innerHTML = `<i class="fa-solid fa-pen-to-square"></i> Editar Póliza N° ${escapeHtml(p.numero)}`;
-        document.getElementById("pol-id").value = p.id;
-        populateClientesSelect(p.clienteId);
-        fillCompanySelect("pol-compania", DB.getCompanias(), p.compania);
-        document.getElementById("pol-numero").value = p.numero;
+            const estadoVal = p.estado === "ANULADA" ? "ANULADA" : "VIGENTE";
+            document.getElementById("pol-estado").value = estadoVal;
+            document.getElementById("pol-motivo-anulacion").value = p.motivoAnulacion || "Falta de pago";
+            document.getElementById("pol-fecha-anulacion").value = p.fechaAnulacion || "";
+            toggleAnulacionFields();
 
-        const ramoVal = p.ramo || (p.bien && p.bien.tipo) || "Automotor";
-        populateRamoSelect(RAMOS_LISTA.includes(ramoVal) ? ramoVal : "Automotor");
-        populateRenuevaDeSelect(p.clienteId, p.id, p.renuevaDeId || "");
-
-        document.getElementById("pol-pago").value = p.pago;
-        document.getElementById("pol-nota").value = p.nota || "";
-        document.getElementById("pol-inicio").value = p.inicioVigencia;
-        document.getElementById("pol-fin").value = p.finVigencia;
-        document.getElementById("pol-no-auto").checked = !!p.noRenovacionAuto;
-
-        document.getElementById("pol-vencimiento-efectivo").value = p.vencimientoEfectivo || "";
-        document.getElementById("pol-aviso-efectivo").checked = p.avisoCobranzaActivo !== false;
-        document.getElementById("pol-nota-cobranza").value = p.notaCobranza || "";
-
-        document.getElementById("pol-estado").value = p.estado || "VIGENTE";
-        document.getElementById("pol-motivo-anulacion").value = p.motivoAnulacion || "Falta de pago";
-        document.getElementById("pol-fecha-anulacion").value = p.fechaAnulacion || "";
-
-        tempPolizaAdjuntos = Array.isArray(p.adjuntos) ? [...p.adjuntos] : [];
-        onRamoChange();
-
-        if (p.bien) {
-            document.getElementById("auto-marca").value = p.bien.marca || "";
-            document.getElementById("auto-modelo").value = p.bien.modelo || "";
-            document.getElementById("auto-anio").value = p.bien.anio || "";
-            document.getElementById("auto-patente").value = p.bien.patente || "";
-            document.getElementById("auto-motor").value = p.bien.motor || "";
-            document.getElementById("auto-chasis").value = p.bien.chasis || "";
-            document.getElementById("auto-cobertura").value = p.bien.cobertura || "";
-
-            document.getElementById("inm-rubro").value = p.bien.rubro || "";
-            document.getElementById("inm-domicilio").value = p.bien.domicilio || "";
-            document.getElementById("otro-ramo-detalle").value = p.bien.detalle || "";
+            const b = p.bien || {};
+            document.getElementById("auto-marca").value = b.marca || "";
+            document.getElementById("auto-modelo").value = b.modelo || "";
+            document.getElementById("auto-anio").value = b.anio || "";
+            document.getElementById("auto-patente").value = b.patente || "";
+            document.getElementById("auto-motor").value = b.motor || "";
+            document.getElementById("auto-chasis").value = b.chasis || "";
+            document.getElementById("auto-cobertura").value = b.cobertura || "";
+            document.getElementById("inm-rubro").value = b.rubro || "";
+            document.getElementById("inm-domicilio").value = b.domicilio || "";
+            document.getElementById("otro-ramo-detalle").value = b.detalle || "";
+            tempPolizaAdjuntos = Array.isArray(p.adjuntos) ? [...p.adjuntos] : [];
         }
     } else {
         document.getElementById("modal-poliza-title").innerHTML = `<i class="fa-solid fa-file-shield"></i> Cargar Nueva Póliza`;
-        populateClientesSelect(prefillClienteId);
-        fillCompanySelect("pol-compania", DB.getCompanias());
+        populateClientesSelect(preselectedClienteId || "");
         populateRamoSelect("Automotor");
-        populateRenuevaDeSelect(prefillClienteId, "", "");
-        document.getElementById("pol-estado").value = "VIGENTE";
+        populateRenuevaDeSelect(preselectedClienteId || "", "", "");
+        document.getElementById("pol-pago").value = "Efectivo";
         document.getElementById("pol-aviso-efectivo").checked = true;
-        onRamoChange();
+        document.getElementById("pol-estado").value = "VIGENTE";
+        toggleAnulacionFields();
     }
 
-    renderTempPolizaAdjuntos();
+    onRamoChange();
     toggleEfectivoCobranzaBox();
-    toggleAnulacionFields();
+    renderPolizaAdjuntosTemp();
     openModal("modal-poliza");
 }
 
 document.getElementById("form-poliza").addEventListener("submit", (e) => {
     e.preventDefault();
+    const existingId = document.getElementById("pol-id").value;
+    const existingPoliza = existingId ? DB.getPolizas().find(item => item.id === existingId) : null;
+
     const clienteId = document.getElementById("pol-cliente").value;
     const cliente = DB.getClientes().find(c => c.id === clienteId);
-
     if (!cliente) {
-        alert("Escriba el nombre o DNI del asegurado y selecciónelo en la lista desplegable.");
+        alert("Debe seleccionar un asegurado válido.");
         return;
     }
 
     const compania = document.getElementById("pol-compania").value;
-    if (!compania) {
-        alert("Seleccione una compañía aseguradora.");
-        return;
-    }
+    const numero = document.getElementById("pol-numero").value.trim();
+    const ramo = document.getElementById("pol-ramo").value;
+    const renuevaDeId = document.getElementById("pol-renueva-de").value || "";
+    const pago = document.getElementById("pol-pago").value;
+    const nota = document.getElementById("pol-nota").value.trim();
+    const inicioVigencia = document.getElementById("pol-inicio").value;
+    const finVigencia = document.getElementById("pol-fin").value;
+    const isEfectivo = normalizeSearchText(pago).includes("efectivo");
+    const vencimientoEfectivo = isEfectivo
+        ? (document.getElementById("pol-vencimiento-efectivo").value || finVigencia)
+        : "";
+    const avisoCobranzaActivo = isEfectivo
+        ? !!document.getElementById("pol-aviso-efectivo").checked
+        : false;
+    const notaCobranza = isEfectivo
+        ? document.getElementById("pol-nota-cobranza").value.trim()
+        : "";
+    const noRenovacionAuto = document.getElementById("pol-no-auto").checked;
 
-    const ramo = document.getElementById("pol-ramo").value || "Automotor";
-    const isVehiculo = ["Automotor", "Motovehículo", "Flota"].includes(ramo);
-    const isInmueble = ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo);
+    const estado = document.getElementById("pol-estado").value;
+    const motivoAnulacion = estado === "ANULADA" ? document.getElementById("pol-motivo-anulacion").value : "";
+    const fechaAnulacion = estado === "ANULADA"
+        ? (document.getElementById("pol-fecha-anulacion").value || getTodayIsoLocal())
+        : "";
 
-    let datosBien = {};
-    if (isVehiculo) {
-        datosBien = {
-            tipoKey: "auto",
+    let bien = { tipo: ramo };
+    if (isVehiculoRamo(ramo)) {
+        bien = {
             tipo: ramo,
             marca: document.getElementById("auto-marca").value.trim(),
             modelo: document.getElementById("auto-modelo").value.trim(),
@@ -3383,57 +3559,51 @@ document.getElementById("form-poliza").addEventListener("submit", (e) => {
             chasis: document.getElementById("auto-chasis").value.trim(),
             cobertura: document.getElementById("auto-cobertura").value.trim()
         };
-    } else if (isInmueble) {
-        datosBien = {
-            tipoKey: "casa",
+    } else if (isInmuebleRamo(ramo)) {
+        bien = {
             tipo: ramo,
             rubro: document.getElementById("inm-rubro").value.trim(),
             domicilio: document.getElementById("inm-domicilio").value.trim()
         };
     } else {
-        datosBien = {
-            tipoKey: "otro",
+        bien = {
             tipo: ramo,
             detalle: document.getElementById("otro-ramo-detalle").value.trim()
         };
     }
 
-    const estado = document.getElementById("pol-estado").value || "VIGENTE";
-    const motivoAnulacion = estado === "ANULADA" ? document.getElementById("pol-motivo-anulacion").value : "";
-    const fechaAnulacion = estado === "ANULADA"
-        ? (document.getElementById("pol-fecha-anulacion").value || getTodayIsoLocal())
-        : "";
-
-    const existingPolId = document.getElementById("pol-id").value;
-    const polizaData = {
-        id: existingPolId || nextUid("POL"),
+    const polizaObj = {
+        id: existingId || nextUid("POL"),
         clienteId: cliente.id,
         clienteNombre: cliente.nombre,
         clienteDni: cliente.dni,
-        clienteTelefono: cliente.telefono,
-        clienteMail: cliente.mail,
-        clienteDomicilio: cliente.domicilio,
-        clienteNota: cliente.nota || "",
+        clienteDomicilio: cliente.domicilio || "",
+        clienteTelefono: cliente.telefono || "",
+        clienteMail: cliente.mail || "",
         compania,
+        numero,
         ramo,
-        renuevaDeId: document.getElementById("pol-renueva-de").value || "",
-        numero: document.getElementById("pol-numero").value.trim(),
-        pago: document.getElementById("pol-pago").value,
-        vencimientoEfectivo: document.getElementById("pol-vencimiento-efectivo").value,
-        avisoCobranzaActivo: document.getElementById("pol-aviso-efectivo").checked,
-        notaCobranza: document.getElementById("pol-nota-cobranza").value.trim(),
+        renuevaDeId,
+        pago,
+        nota,
+        inicioVigencia,
+        finVigencia,
+        vencimientoEfectivo,
+        avisoCobranzaActivo,
+        notaCobranza,
+        noRenovacionAuto,
         estado,
         motivoAnulacion,
         fechaAnulacion,
-        nota: document.getElementById("pol-nota").value.trim(),
-        inicioVigencia: document.getElementById("pol-inicio").value,
-        finVigencia: document.getElementById("pol-fin").value,
-        bien: datosBien,
+        origen: existingPoliza ? existingPoliza.origen : "MANUAL",
+        bien,
         adjuntos: [...tempPolizaAdjuntos],
-        noRenovacionAuto: document.getElementById("pol-no-auto").checked
+        historialPagos: existingPoliza && Array.isArray(existingPoliza.historialPagos)
+            ? [...existingPoliza.historialPagos]
+            : []
     };
 
-    DB.upsertPoliza(polizaData);
+    DB.upsertPoliza(polizaObj);
     closeModal("modal-poliza");
     renderPolizas();
     renderClientesPage();
@@ -3442,65 +3612,98 @@ document.getElementById("form-poliza").addEventListener("submit", (e) => {
     renderInicioClosableNotices();
 });
 
-function getPolizaHilo(polizaId) {
-    const all = DB.getPolizas();
-    const mapById = new Map(all.map(p => [p.id, p]));
-    const current = mapById.get(polizaId);
-    if (!current) return [];
+function anularPagoEfectivo(polizaId, pagoId) {
+    const polizas = DB.getPolizas();
+    const idx = polizas.findIndex(p => p.id === polizaId);
+    if (idx === -1) return;
+    const p = polizas[idx];
+    const hist = Array.isArray(p.historialPagos) ? p.historialPagos : [];
+    const hIdx = hist.findIndex(h => h.id === pagoId);
+    if (hIdx === -1) return;
+    const reg = hist[hIdx];
+    const esUltimo = hIdx === 0;
 
-    let root = current;
-    const visitedUp = new Set([root.id]);
-    while (root.renuevaDeId && mapById.has(root.renuevaDeId) && !visitedUp.has(root.renuevaDeId)) {
-        root = mapById.get(root.renuevaDeId);
-        visitedUp.add(root.id);
+    const msg = esUltimo
+        ? `¿Anular el pago del vencimiento ${formatDate(reg.fechaVencimientoPagada)}?\nEl Cobro/Vto volverá a ${formatDate(reg.fechaVencimientoPagada)}.`
+        : `¿Anular este pago registrado (vencimiento ${formatDate(reg.fechaVencimientoPagada)})?\nEs un pago anterior: no se modifica el Cobro/Vto actual.`;
+    if (!confirm(msg)) return;
+
+    const nuevoHist = hist.filter(h => h.id !== pagoId);
+    const updated = { ...p, historialPagos: nuevoHist };
+    if (esUltimo) {
+        updated.vencimientoEfectivo = reg.fechaVencimientoPagada || p.vencimientoEfectivo;
+        updated.avisoCobranzaActivo = true;
     }
+    polizas[idx] = updated;
+    DB.saveAllPolizas(polizas);
 
-    const chain = [root];
-    const visitedDown = new Set([root.id]);
-    let foundNext = true;
-    while (foundNext) {
-        foundNext = false;
-        const tail = chain[chain.length - 1];
-        const nextPol = all.find(p => p.renuevaDeId === tail.id && !visitedDown.has(p.id));
-        if (nextPol) {
-            chain.push(nextPol);
-            visitedDown.add(nextPol.id);
-            foundNext = true;
-        }
-    }
-    return chain.length > 1 ? chain : [];
-}
-
-function openAnularPolizaModal(polizaId) {
-    const p = DB.getPolizas().find(item => item.id === polizaId);
-    if (!p) return;
-    document.getElementById("anular-pol-id").value = p.id;
-    document.getElementById("anular-pol-resumen").innerHTML = `Póliza <strong>#${escapeHtml(p.numero)}</strong> del asegurado <strong>${escapeHtml(p.clienteNombre)}</strong> (${escapeHtml(p.compania)}).`;
-    document.getElementById("anular-motivo").value = p.motivoAnulacion || "Falta de pago";
-    document.getElementById("anular-fecha").value = p.fechaAnulacion || getTodayIsoLocal();
-    openModal("modal-anular-poliza");
-}
-
-document.getElementById("form-anular-poliza").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const polId = document.getElementById("anular-pol-id").value;
-    const motivo = document.getElementById("anular-motivo").value;
-    const fecha = document.getElementById("anular-fecha").value || getTodayIsoLocal();
-
-    const polizas = DB.getPolizas().map(p => {
-        if (p.id === polId) {
-            return { ...p, estado: "ANULADA", motivoAnulacion: motivo, fechaAnulacion: fecha };
-        }
-        return p;
+    pushNotification({
+        eventKey: `COB_ANUL_${p.id}_${pagoId}_${Date.now()}`,
+        tipo: "Cobranza Efectivo",
+        mensaje: `Se anuló un pago en Póliza #${p.numero} de ${p.clienteNombre}.${esUltimo ? ` Cobro/Vto restablecido al ${formatDate(updated.vencimientoEfectivo)}.` : ""}`
     });
 
-    DB.saveAllPolizas(polizas);
-    closeModal("modal-anular-poliza");
     renderPolizas();
     renderClientesPage();
-    renderCompaniasWorkspace();
     renderInicioClosableNotices();
-});
+    syncSystemNotifications();
+
+    const modalDetalle = document.getElementById("modal-detalle");
+    if (modalDetalle && !modalDetalle.classList.contains("hidden")) {
+        verDetalle(p.id);
+    }
+}
+
+function marcarCobranzaEfectivoPagada(polizaId) {
+    const polizas = DB.getPolizas();
+    const idx = polizas.findIndex(p => p.id === polizaId);
+    if (idx === -1) return;
+
+    const p = polizas[idx];
+    const fechaPagada = getEffectiveCobranzaDate(p) || getTodayIsoLocal();
+    const proximaFecha = addMonthsToIsoDate(fechaPagada, 1);
+    const registradoEn = formatNowDateTime();
+    const notaPago = p.notaCobranza || p.nota || "";
+
+    const registro = {
+        id: nextUid("PAG"),
+        fechaPagoRegistrado: registradoEn,
+        fechaVencimientoPagada: fechaPagada,
+        proximoVencimientoProgramado: proximaFecha,
+        nota: notaPago
+    };
+
+    const updated = {
+        ...p,
+        pago: "Efectivo",
+        vencimientoEfectivo: proximaFecha,
+        avisoCobranzaActivo: true,
+        historialPagos: [registro, ...(Array.isArray(p.historialPagos) ? p.historialPagos : [])]
+    };
+
+    polizas[idx] = updated;
+    DB.saveAllPolizas(polizas);
+
+    pushNotification({
+        eventKey: `COB_PAG_${p.id}_${fechaPagada}_${Date.now()}`,
+        tipo: "Cobranza Efectivo",
+        mensaje: `Pago registrado en Póliza #${p.numero} de ${p.clienteNombre} (${formatDate(fechaPagada)}). Próximo aviso programado para el ${formatDate(proximaFecha)}.`
+    });
+
+    const dismissed = new Set(DB.getDismissedInicioNotices());
+    dismissed.delete("cobranza_efectivo");
+    DB.saveDismissedInicioNotices(Array.from(dismissed));
+
+    renderPolizas();
+    renderClientesPage();
+    renderInicioClosableNotices();
+    syncSystemNotifications();
+
+    const modalDetalle = document.getElementById("modal-detalle");
+    if (modalDetalle && !modalDetalle.classList.contains("hidden")) {
+        verDetalle(p.id);
+    }
+}
 
 function reactivarPoliza(polizaId) {
     if (!confirm("¿Desea volver a marcar esta póliza como Vigente?")) return;
@@ -3518,254 +3721,50 @@ function reactivarPoliza(polizaId) {
     renderInicioClosableNotices();
 }
 
-function getEffectiveCobranzaDate(p) {
-    if (p.vencimientoEfectivo) return p.vencimientoEfectivo;
-    return p.finVigencia || "";
+function openAnularPolizaModal(polizaId) {
+    const p = DB.getPolizas().find(item => item.id === polizaId);
+    if (!p) return;
+    document.getElementById("anular-pol-id").value = p.id;
+    document.getElementById("anular-pol-resumen").innerHTML =
+        `Póliza <strong>#${escapeHtml(p.numero)}</strong> de <strong>${escapeHtml(p.clienteNombre)}</strong> (${escapeHtml(p.compania)})`;
+    document.getElementById("anular-motivo").value = p.motivoAnulacion || "Falta de pago";
+    document.getElementById("anular-fecha").value = p.fechaAnulacion || getTodayIsoLocal();
+    openModal("modal-anular-poliza");
 }
 
-function isCobranzaVenceHoy(p) {
-    if (getPolizaVigenciaStatus(p) !== "VIGENTE") return false;
-    if (!normalizeSearchText(p.pago).includes("efectivo")) return false;
-    if (p.avisoCobranzaActivo === false) return false;
-    const effDate = getEffectiveCobranzaDate(p);
-    if (!effDate) return false;
-    return getDaysUntilDate(effDate) === 0;
-}
+document.getElementById("form-anular-poliza").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const id = document.getElementById("anular-pol-id").value;
+    const motivo = document.getElementById("anular-motivo").value;
+    const fecha = document.getElementById("anular-fecha").value || getTodayIsoLocal();
 
-function goToCobranzaEfectivo() {
-    switchMainTab("polizas");
-    const chk = document.getElementById("filter-pol-efectivo");
-    if (chk) chk.checked = true;
-    const allChip = document.querySelector('#view-polizas .chip-btn[data-quick="TODAS"]');
-    setQuickFilter("COBRANZAS_HOY", allChip);
-}
-
-function setQuickFilter(filter, btnEl) {
-    currentQuickFilter = filter;
-    polizasCurrentPage = 1;
-    document.querySelectorAll('#view-polizas .chip-btn[data-quick]').forEach(b => b.classList.remove("active"));
-    if (btnEl) {
-        btnEl.classList.add("active");
-    } else {
-        const target = document.querySelector(`#view-polizas .chip-btn[data-quick="${filter}"]`);
-        if (target) target.classList.add("active");
-    }
-    renderPolizas();
-}
-
-function applyEstadoQuickFilter(estadoVal) {
-    const sel = document.getElementById("filter-pol-estado");
-    if (sel) sel.value = estadoVal;
-    currentQuickFilter = "TODAS";
-    polizasCurrentPage = 1;
-    document.querySelectorAll('#view-polizas .chip-btn[data-quick]').forEach(b => {
-        b.classList.toggle("active", b.dataset.quick === "TODAS");
-    });
-    renderPolizas();
-    const tbody = document.getElementById("policies-tbody");
-    if (tbody) tbody.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-function applyQuickFilterFromPanel(mode) {
-    polizasCurrentPage = 1;
-    if (mode === "EFECTIVO") {
-        const chk = document.getElementById("filter-pol-efectivo");
-        if (chk) chk.checked = true;
-        currentQuickFilter = "TODAS";
-        document.querySelectorAll('#view-polizas .chip-btn[data-quick]').forEach(b => {
-            b.classList.toggle("active", b.dataset.quick === "TODAS");
-        });
-    } else {
-        setQuickFilter(mode, null);
-    }
-    renderPolizas();
-    const tbody = document.getElementById("policies-tbody");
-    if (tbody) tbody.scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-
-function limpiarTodosFiltrosPolizas() {
-    currentCompanyFilter = "TODAS";
-    currentQuickFilter = "TODAS";
-    polizasCurrentPage = 1;
-    const searchInp = document.getElementById("search-input");
-    if (searchInp) searchInp.value = "";
-    const clearBtn = document.getElementById("btn-clear-search");
-    if (clearBtn) clearBtn.classList.add("hidden");
-
-    const compSel = document.getElementById("filter-pol-compania");
-    if (compSel) compSel.value = "TODAS";
-
-    const ramoSel = document.getElementById("filter-pol-ramo");
-    if (ramoSel) ramoSel.value = "TODOS";
-
-    const estSel = document.getElementById("filter-pol-estado");
-    if (estSel) estSel.value = "TODOS";
-
-    const efChk = document.getElementById("filter-pol-efectivo");
-    if (efChk) efChk.checked = false;
-
-    const sortSel = document.getElementById("sort-polizas");
-    if (sortSel) sortSel.value = "DEFAULT";
-
-    document.querySelectorAll('#view-polizas .chip-btn[data-quick]').forEach(b => {
-        b.classList.toggle("active", b.dataset.quick === "TODAS");
+    const polizas = DB.getPolizas().map(p => {
+        if (p.id === id) {
+            return { ...p, estado: "ANULADA", motivoAnulacion: motivo, fechaAnulacion: fecha };
+        }
+        return p;
     });
 
+    DB.saveAllPolizas(polizas);
+    closeModal("modal-anular-poliza");
+    closeModal("modal-detalle");
     renderPolizas();
-}
-
-function clearPolizasSearch() {
-    const inp = document.getElementById("search-input");
-    if (inp) inp.value = "";
-    const clearBtn = document.getElementById("btn-clear-search");
-    if (clearBtn) clearBtn.classList.add("hidden");
-    polizasCurrentPage = 1;
-    renderPolizas();
-}
-
-document.getElementById("search-input").addEventListener("input", (e) => {
-    const clearBtn = document.getElementById("btn-clear-search");
-    if (clearBtn) clearBtn.classList.toggle("hidden", !e.target.value.trim());
-    polizasCurrentPage = 1;
-    renderPolizas();
+    renderClientesPage();
+    renderCompaniasWorkspace();
+    syncSystemNotifications();
+    renderInicioClosableNotices();
 });
 
-function getFilteredPolizasList() {
-    const allPolizas = DB.getPolizas();
-    const term = normalizeSearchText(document.getElementById("search-input")?.value || "");
-    const ramoFilter = document.getElementById("filter-pol-ramo")?.value || "TODOS";
-    const estadoFilter = document.getElementById("filter-pol-estado")?.value || "TODOS";
-    const soloEfectivo = !!document.getElementById("filter-pol-efectivo")?.checked;
-    const sortBy = document.getElementById("sort-polizas")?.value || "DEFAULT";
-
-    let list = currentCompanyFilter === "TODAS"
-        ? [...allPolizas]
-        : allPolizas.filter(p => p.compania === currentCompanyFilter);
-
-    if (ramoFilter !== "TODOS") {
-        list = list.filter(p => {
-            const r = (p.ramo || (p.bien && p.bien.tipo) || "").trim();
-            return normalizeSearchText(r) === normalizeSearchText(ramoFilter);
-        });
-    }
-
-    if (estadoFilter !== "TODOS") {
-        list = list.filter(p => getPolizaVigenciaStatus(p) === estadoFilter);
-    }
-
-    if (soloEfectivo) {
-        list = list.filter(p => normalizeSearchText(p.pago).includes("efectivo"));
-    }
-
-    if (currentQuickFilter === "PROXIMAS") {
-        list = list.filter(p => {
-            if (getPolizaVigenciaStatus(p) !== "VIGENTE") return false;
-            const d = getDaysUntilDate(p.finVigencia);
-            return d !== null && d >= 0 && d <= 30;
-        });
-    } else if (currentQuickFilter === "COBRANZAS_HOY") {
-        list = list.filter(isCobranzaVenceHoy);
-    }
-
-    if (term) {
-        list = list.filter(p => {
-            const b = p.bien || {};
-            const blob = normalizeSearchText([
-                p.numero, p.clienteNombre, p.clienteDni, p.compania,
-                p.ramo, p.pago, p.nota, p.notaCobranza, p.motivoAnulacion,
-                b.tipo, b.marca, b.modelo, b.anio, b.patente, b.motor, b.chasis, b.cobertura, b.rubro, b.domicilio, b.detalle
-            ].join(" "));
-            return blob.includes(term);
-        });
-    }
-
-    if (sortBy === "ALFABETICO_ASC") {
-        list.sort((a, b) => String(a.clienteNombre || "").localeCompare(String(b.clienteNombre || ""), "es", { sensitivity: "base" }));
-    } else if (sortBy === "ALFABETICO_DESC") {
-        list.sort((a, b) => String(b.clienteNombre || "").localeCompare(String(a.clienteNombre || ""), "es", { sensitivity: "base" }));
-    } else if (sortBy === "VENCIMIENTO_ASC") {
-        list.sort((a, b) => String(a.finVigencia || "9999-12-31").localeCompare(String(b.finVigencia || "9999-12-31")));
-    }
-
-    return list;
-}
-
-function renderPolizasPanelSummary(allPolizas) {
-    const carteraPill = document.getElementById("polizas-cartera-pill");
-    const vigCountEl = document.getElementById("kpi-vigentes-count");
-    const vigSubEl = document.getElementById("kpi-vigentes-sub");
-    const proxCountEl = document.getElementById("kpi-proximas-count");
-    const efCountEl = document.getElementById("kpi-efectivo-count");
-    const cobHoyCountEl = document.getElementById("kpi-cobranzas-hoy-count");
-    const anulCountEl = document.getElementById("kpi-anuladas-count");
-    const vencCountEl = document.getElementById("kpi-vencidas-count");
-    const distListEl = document.getElementById("distribucion-companias-list");
-    const distTotalLabelEl = document.getElementById("distribucion-total-label");
-
-    const basePolizas = currentCompanyFilter === "TODAS"
-        ? allPolizas
-        : allPolizas.filter(p => p.compania === currentCompanyFilter);
-
-    const vigentes = basePolizas.filter(p => getPolizaVigenciaStatus(p) === "VIGENTE");
-    const proximas30 = vigentes.filter(p => {
-        const d = getDaysUntilDate(p.finVigencia);
-        return d !== null && d >= 0 && d <= 30;
-    });
-    const efectivoCount = basePolizas.filter(p => normalizeSearchText(p.pago).includes("efectivo")).length;
-    const cobranzasHoyCount = basePolizas.filter(isCobranzaVenceHoy).length;
-    const anuladasCount = basePolizas.filter(p => getPolizaVigenciaStatus(p) === "ANULADA").length;
-    const vencidasCount = basePolizas.filter(p => getPolizaVigenciaStatus(p) === "VENCIDA").length;
-
-    if (carteraPill) {
-        carteraPill.textContent = currentCompanyFilter === "TODAS"
-            ? `${allPolizas.length} en cartera`
-            : `${basePolizas.length} en ${currentCompanyFilter}`;
-    }
-    if (vigCountEl) vigCountEl.textContent = String(vigentes.length);
-    if (vigSubEl) {
-        vigSubEl.textContent = currentCompanyFilter === "TODAS"
-            ? `${allPolizas.length} póliza(s) cargada(s) en total`
-            : `En ${currentCompanyFilter} (${basePolizas.length} cargada(s))`;
-    }
-    if (proxCountEl) proxCountEl.textContent = `${proximas30.length} ›`;
-    if (efCountEl) efCountEl.textContent = `${efectivoCount} ›`;
-    if (cobHoyCountEl) cobHoyCountEl.textContent = `${cobranzasHoyCount} ›`;
-    if (anulCountEl) anulCountEl.textContent = `${anuladasCount} ›`;
-    if (vencCountEl) vencCountEl.textContent = `${vencidasCount} ›`;
-
-    if (distListEl) {
-        const companias = DB.getCompanias();
-        const totalAll = Math.max(1, allPolizas.length);
-        if (distTotalLabelEl) {
-            distTotalLabelEl.textContent = `${allPolizas.length} póliza(s) en el sistema`;
-        }
-        if (companias.length === 0) {
-            distListEl.innerHTML = `<p class="muted-text">No hay compañías cargadas.</p>`;
-        } else {
-            distListEl.innerHTML = companias.map(comp => {
-                const count = allPolizas.filter(p => p.compania === comp).length;
-                const pct = allPolizas.length > 0 ? Math.max(count > 0 ? 4 : 0, Math.round((count / totalAll) * 100)) : 0;
-                const isSelected = currentCompanyFilter === comp;
-                return `
-                    <div class="distribucion-item" style="cursor:pointer; ${isSelected ? "font-weight:800;" : ""}" onclick="selectCompanyFilter('${escapeAttr(comp)}')">
-                        <span class="distribucion-name" title="${escapeAttr(comp)}">${escapeHtml(comp)}</span>
-                        <div class="distribucion-track">
-                            <div class="distribucion-fill" style="width:${pct}%;"></div>
-                        </div>
-                        <span class="distribucion-count">${count}</span>
-                    </div>
-                `;
-            }).join("");
-        }
-    }
-}
-
-function updatePolizasBulkBar() {
-    const bar = document.getElementById("polizas-bulk-bar");
-    const countEl = document.getElementById("polizas-selected-count");
-    if (!bar || !countEl) return;
-    countEl.textContent = selectedPolizaIds.size;
-    bar.classList.toggle("hidden", selectedPolizaIds.size === 0);
+function eliminarPoliza(id) {
+    if (!confirm("¿Seguro que desea eliminar esta póliza?")) return;
+    DB.deletePoliza(id);
+    selectedPolizaIds.delete(id);
+    updatePolizasBulkBar();
+    renderPolizas();
+    renderClientesPage();
+    renderCompaniasWorkspace();
+    syncSystemNotifications();
+    renderInicioClosableNotices();
 }
 
 function togglePolizaSelection(id, checked) {
@@ -3796,13 +3795,17 @@ function syncSelectAllPolizasCheckbox() {
     cb.checked = pageItems.length > 0 && pageItems.every(p => selectedPolizaIds.has(p.id));
 }
 
+function updatePolizasBulkBar() {
+    const bar = document.getElementById("polizas-bulk-bar");
+    const countEl = document.getElementById("polizas-selected-count");
+    if (!bar || !countEl) return;
+    countEl.textContent = selectedPolizaIds.size;
+    bar.classList.toggle("hidden", selectedPolizaIds.size === 0);
+}
+
 function eliminarPolizasSeleccionadas() {
     if (selectedPolizaIds.size === 0) return;
-    const count = selectedPolizaIds.size;
-    if (!confirm(`¿Seguro que desea eliminar ${count} póliza(s) seleccionada(s)? Esta acción no se puede deshacer.`)) {
-        return;
-    }
-
+    if (!confirm(`¿Seguro que desea eliminar ${selectedPolizaIds.size} póliza(s) seleccionada(s)?`)) return;
     DB.deletePolizasByIds(Array.from(selectedPolizaIds));
     selectedPolizaIds.clear();
     updatePolizasBulkBar();
@@ -3813,119 +3816,383 @@ function eliminarPolizasSeleccionadas() {
     renderInicioClosableNotices();
 }
 
-function getEstadoPolizaSimpleHtml(p) {
-    const st = getPolizaVigenciaStatus(p);
-    if (st === "ANULADA") {
-        return `<span class="badge badge-anulada">Anulada</span>`;
+function clearPolizasSearch() {
+    const inp = document.getElementById("search-input");
+    if (inp) inp.value = "";
+    document.getElementById("btn-clear-search")?.classList.add("hidden");
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+function limpiarTodosFiltrosPolizas() {
+    currentCompanyFilter = "TODAS";
+    currentQuickFilter = "TODAS";
+    const compSel = document.getElementById("filter-pol-compania");
+    if (compSel) compSel.value = "TODAS";
+    const ramoSel = document.getElementById("filter-pol-ramo");
+    if (ramoSel) ramoSel.value = "TODOS";
+    const estSel = document.getElementById("filter-pol-estado");
+    if (estSel) estSel.value = "TODOS";
+    const efChk = document.getElementById("filter-pol-efectivo");
+    if (efChk) efChk.checked = false;
+    const searchInp = document.getElementById("search-input");
+    if (searchInp) searchInp.value = "";
+    document.getElementById("btn-clear-search")?.classList.add("hidden");
+    document.querySelectorAll('#view-polizas .chip-btn').forEach(b => {
+        b.classList.toggle("active", b.dataset.quick === "TODAS");
+    });
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+function applyEstadoQuickFilter(estado) {
+    currentQuickFilter = "TODAS";
+    document.querySelectorAll('#view-polizas .chip-btn').forEach(b => {
+        b.classList.toggle("active", b.dataset.quick === "TODAS");
+    });
+    const estSel = document.getElementById("filter-pol-estado");
+    if (estSel) estSel.value = estado;
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+function applyQuickFilterFromPanel(quickType) {
+    if (quickType === "EFECTIVO") {
+        const efChk = document.getElementById("filter-pol-efectivo");
+        if (efChk) efChk.checked = true;
+        currentQuickFilter = "TODAS";
+        document.querySelectorAll('#view-polizas .chip-btn').forEach(b => {
+            b.classList.toggle("active", b.dataset.quick === "TODAS");
+        });
+    } else {
+        currentQuickFilter = quickType;
+        document.querySelectorAll('#view-polizas .chip-btn').forEach(b => {
+            b.classList.toggle("active", b.dataset.quick === quickType);
+        });
     }
-    if (st === "VENCIDA") {
-        return `<span class="badge badge-vencida">Vencida</span>`;
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+function setQuickFilter(filterType, btnElement) {
+    currentQuickFilter = filterType;
+    document.querySelectorAll('#view-polizas .chip-btn').forEach(b => b.classList.remove("active"));
+    if (btnElement) btnElement.classList.add("active");
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+function goToCobranzaEfectivo() {
+    switchMainTab("polizas");
+    const efChk = document.getElementById("filter-pol-efectivo");
+    if (efChk) efChk.checked = true;
+    polizasCurrentPage = 1;
+    renderPolizas();
+}
+
+document.getElementById("search-input").addEventListener("input", (e) => {
+    const hasVal = !!e.target.value.trim();
+    document.getElementById("btn-clear-search")?.classList.toggle("hidden", !hasVal);
+    polizasCurrentPage = 1;
+    renderPolizas();
+});
+
+function getEffectiveCobranzaDate(p) {
+    if (p.vencimientoEfectivo) return p.vencimientoEfectivo;
+    return p.finVigencia || "";
+}
+
+// Fecha de vencimiento "relevante" para avisos: en efectivo con aviso activo manda el Cobro/Vto vigente
+function getFechaProximoVencimiento(p) {
+    const esEfectivo = normalizeSearchText(p.pago).includes("efectivo");
+    if (esEfectivo && p.avisoCobranzaActivo !== false && p.vencimientoEfectivo) {
+        return p.vencimientoEfectivo;
     }
-    return `<span class="badge badge-auto">Vigente</span>`;
+    return p.finVigencia;
+}
+
+// ¿Ya se registró el pago de este ciclo? (el Cobro/Vto vigente es el que quedó programado tras el último "Pagó")
+function isCobranzaEfectivoAlDia(p) {
+    const hist = Array.isArray(p.historialPagos) ? p.historialPagos : [];
+    if (!hist.length || !p.vencimientoEfectivo) return false;
+    return hist[0].proximoVencimientoProgramado === p.vencimientoEfectivo;
+}
+
+// "Próximas a vencer": 30 días sobre la fecha relevante. Si ya se marcó "Pagó" y el vencimiento pasó al mes siguiente,
+// deja de figurar y reaparece recién cuando falten 15 días o menos.
+function isPolizaProximaAVencer(p) {
+    if (getPolizaVigenciaStatus(p) !== "VIGENTE") return false;
+    const d = getDaysUntilDate(getFechaProximoVencimiento(p));
+    if (d === null || d < 0) return false;
+    const esEfectivo = normalizeSearchText(p.pago).includes("efectivo");
+    const limite = (esEfectivo && p.avisoCobranzaActivo !== false && isCobranzaEfectivoAlDia(p)) ? 15 : 30;
+    return d <= limite;
+}
+
+function isCobranzaVenceHoy(p) {
+    if (getPolizaVigenciaStatus(p) !== "VIGENTE") return false;
+    if (!normalizeSearchText(p.pago).includes("efectivo")) return false;
+    if (p.avisoCobranzaActivo === false) return false;
+    const effDate = getEffectiveCobranzaDate(p);
+    if (!effDate) return false;
+    return getDaysUntilDate(effDate) === 0;
+}
+
+function renderPolizasKpisYDistribucion(allPolizas) {
+    const pill = document.getElementById("polizas-cartera-pill");
+    if (pill) pill.textContent = `${allPolizas.length} en cartera`;
+
+    let vigentesCount = 0;
+    let proximasCount = 0;
+    let efectivoCount = 0;
+    let cobranzasHoyCount = 0;
+    let anuladasCount = 0;
+    let vencidasCount = 0;
+
+    const countsByComp = new Map();
+    DB.getCompanias().forEach(c => countsByComp.set(c, 0));
+
+    allPolizas.forEach(p => {
+        countsByComp.set(p.compania, (countsByComp.get(p.compania) || 0) + 1);
+        const st = getPolizaVigenciaStatus(p);
+        if (st === "VIGENTE") {
+            vigentesCount++;
+            if (isPolizaProximaAVencer(p)) proximasCount++;
+        } else if (st === "ANULADA") {
+            anuladasCount++;
+        } else if (st === "VENCIDA") {
+            vencidasCount++;
+        }
+
+        if (normalizeSearchText(p.pago).includes("efectivo")) {
+            efectivoCount++;
+        }
+        if (isCobranzaVenceHoy(p)) {
+            cobranzasHoyCount++;
+        }
+    });
+
+    const setText = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+    };
+
+    setText("kpi-vigentes-count", vigentesCount);
+    setText("kpi-vigentes-sub", `${allPolizas.length} póliza(s) en cartera total`);
+    setText("kpi-proximas-count", `${proximasCount} ›`);
+    setText("kpi-efectivo-count", `${efectivoCount} ›`);
+    setText("kpi-cobranzas-hoy-count", `${cobranzasHoyCount} ›`);
+    setText("kpi-anuladas-count", `${anuladasCount} ›`);
+    setText("kpi-vencidas-count", `${vencidasCount} ›`);
+
+    const distList = document.getElementById("distribucion-companias-list");
+    const distTotal = document.getElementById("distribucion-total-label");
+    if (distTotal) distTotal.textContent = `${allPolizas.length} pólizas en total`;
+
+    if (distList) {
+        const sortedEntries = Array.from(countsByComp.entries())
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"));
+        const maxVal = Math.max(1, ...sortedEntries.map(([, c]) => c));
+
+        distList.innerHTML = sortedEntries.map(([compName, count]) => {
+            const pct = count > 0 ? Math.max(4, Math.round((count / maxVal) * 100)) : 0;
+            return `
+                <div class="distribucion-item">
+                    <span class="distribucion-name" title="${escapeAttr(compName)}">${escapeHtml(compName)}</span>
+                    <div class="distribucion-track">
+                        <div class="distribucion-fill" style="width:${pct}%;"></div>
+                    </div>
+                    <span class="distribucion-count">${count}</span>
+                </div>
+            `;
+        }).join("");
+    }
+}
+
+function getFilteredPolizasList() {
+    const allPolizas = DB.getPolizas();
+    const term = normalizeSearchText(document.getElementById("search-input")?.value || "");
+    const selComp = document.getElementById("filter-pol-compania")?.value || currentCompanyFilter || "TODAS";
+    const selRamo = document.getElementById("filter-pol-ramo")?.value || "TODOS";
+    const selEstado = document.getElementById("filter-pol-estado")?.value || "TODOS";
+    const onlyEfectivo = !!document.getElementById("filter-pol-efectivo")?.checked;
+    const sortBy = document.getElementById("sort-polizas")?.value || "DEFAULT";
+
+    let list = [...allPolizas];
+
+    if (selComp !== "TODAS") {
+        list = list.filter(p => p.compania === selComp);
+    }
+
+    if (selRamo !== "TODOS") {
+        list = list.filter(p => {
+            const pRamo = (p.ramo || (p.bien && p.bien.tipo) || "").trim();
+            return normalizeSearchText(pRamo) === normalizeSearchText(selRamo);
+        });
+    }
+
+    if (selEstado !== "TODOS") {
+        list = list.filter(p => getPolizaVigenciaStatus(p) === selEstado);
+    }
+
+    if (onlyEfectivo) {
+        list = list.filter(p => normalizeSearchText(p.pago).includes("efectivo"));
+    }
+
+    if (currentQuickFilter === "PROXIMAS") {
+        list = list.filter(p => isPolizaProximaAVencer(p));
+    } else if (currentQuickFilter === "COBRANZAS_HOY") {
+        list = list.filter(p => isCobranzaVenceHoy(p));
+    }
+
+    if (term) {
+        list = list.filter(p => {
+            const b = p.bien || {};
+            const hay = [
+                p.clienteNombre, p.clienteDni, p.numero, p.compania, p.ramo, p.pago, p.nota, p.notaCobranza,
+                b.patente, b.marca, b.modelo, b.motor, b.chasis, b.cobertura, b.rubro, b.domicilio, b.detalle
+            ].map(normalizeSearchText).join(" ");
+            return hay.includes(term);
+        });
+    }
+
+    if (sortBy === "ALFABETICO_ASC") {
+        list.sort((a, b) => a.clienteNombre.localeCompare(b.clienteNombre, "es"));
+    } else if (sortBy === "ALFABETICO_DESC") {
+        list.sort((a, b) => b.clienteNombre.localeCompare(a.clienteNombre, "es"));
+    } else if (sortBy === "VENCIMIENTO_ASC") {
+        list.sort((a, b) => {
+            const da = getDaysUntilDate(a.finVigencia);
+            const db = getDaysUntilDate(b.finVigencia);
+            return (da === null ? 999999 : da) - (db === null ? 999999 : db);
+        });
+    }
+
+    return list;
 }
 
 function renderPolizas() {
     const allPolizas = DB.getPolizas();
-    renderPolizasPanelSummary(allPolizas);
+    renderPolizasKpisYDistribucion(allPolizas);
 
     const tbody = document.getElementById("policies-tbody");
     const allFiltered = getFilteredPolizasList();
     const pageSize = getPageSizeValue("page-size-polizas");
     const pagination = paginateItems(allFiltered, polizasCurrentPage, pageSize);
     polizasCurrentPage = pagination.currentPage;
-    const polizas = pagination.pageItems;
+    const list = pagination.pageItems;
 
     tbody.innerHTML = "";
-    if (polizas.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 2rem; color: #64748b;">No se encontraron pólizas con los filtros actuales.</td></tr>`;
+    if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding: 2rem; color:#64748b;">No se encontraron pólizas con los filtros actuales.</td></tr>`;
         syncSelectAllPolizasCheckbox();
         renderPaginationBar("polizas-pagination-bar", pagination, "setPolizasPage");
         return;
     }
 
-    polizas.forEach(p => {
-        const compBadge = getCompanyBadgeClass(p.compania);
-        const daysLeft = getDaysUntilDate(p.finVigencia);
-        const vigStatus = getPolizaVigenciaStatus(p);
+    const polizasById = new Map(allPolizas.map(item => [item.id, item]));
+    const clientesById = new Map(DB.getClientes().map(c => [c.id, c]));
+
+    list.forEach(p => {
+        const stVigencia = getPolizaVigenciaStatus(p);
+        const daysFin = getDaysUntilDate(p.finVigencia);
+        const isEfectivo = normalizeSearchText(p.pago).includes("efectivo");
+        const venceHoy = isCobranzaVenceHoy(p);
+        const cliObj = clientesById.get(p.clienteId);
 
         let finClass = "fin-vigencia-tag";
-        let avisoVenc = "";
-        if (vigStatus === "VIGENTE" && daysLeft !== null) {
-            if (daysLeft < 0) {
-                finClass += " fin-vigencia-expired";
-                avisoVenc = `<div style="font-size:0.7rem; color:#dc2626; font-weight:700;">Vencida hace ${Math.abs(daysLeft)}d</div>`;
-            } else if (daysLeft <= 15) {
+        let finExtra = "";
+        if (stVigencia === "VIGENTE" && daysFin !== null) {
+            if (daysFin <= 15 && daysFin >= 0) {
                 finClass += " fin-vigencia-soon";
-                avisoVenc = `<div style="font-size:0.7rem; color:#b45309; font-weight:700;">Vence en ${daysLeft}d</div>`;
-            } else if (daysLeft <= 30) {
-                finClass += " fin-vigencia-soon";
-                avisoVenc = `<div style="font-size:0.7rem; color:#b45309; font-weight:600;">Próxima (${daysLeft}d)</div>`;
+                finExtra = ` <span class="badge badge-warn">Vence en ${daysFin}d</span>`;
             }
         }
 
-        const estadoSimpleHtml = getEstadoPolizaSimpleHtml(p);
+        const pagoHtml = isEfectivo
+            ? `<div><span class="badge badge-manual"><i class="fa-solid fa-money-bill-wave"></i> Efectivo</span></div>
+               ${p.vencimientoEfectivo ? `<div class="muted-text" style="font-size:0.7rem;">Cobro/Vto: <strong>${formatDate(p.vencimientoEfectivo)}</strong></div>` : ""}
+               ${venceHoy ? `<div class="cobranza-today-tag"><i class="fa-solid fa-bell"></i> Vence hoy</div>` : ""}
+               ${p.avisoCobranzaActivo !== false ? `
+                   <div class="cobranza-actions-row">
+                       <button type="button" class="btn-secondary btn-mini-action" onclick="marcarCobranzaEfectivoPagada('${p.id}')" title="Marcar pagada y programar aviso al mes siguiente">
+                           <i class="fa-solid fa-check"></i> Pagó
+                       </button>
+                   </div>
+               ` : ""}`
+            : `<span>${escapeHtml(p.pago)}</span>`;
 
-        const b = p.bien || {};
-        const ramoTexto = p.ramo || b.tipo || "Riesgo";
-        let bienDetalle = "";
-        if (b.tipoKey === "auto") {
-            const vehDesc = [b.marca, b.modelo, b.anio].filter(Boolean).join(" ");
-            const patDesc = b.patente ? `Patente: <strong>${escapeHtml(b.patente)}</strong>` : "";
-            const cobDesc = b.cobertura ? ` • ${escapeHtml(b.cobertura)}` : "";
-            bienDetalle = `<div>${escapeHtml(vehDesc)}${cobDesc}</div>${patDesc ? `<div style="font-size:0.74rem; color:#334155;">${patDesc}</div>` : ""}`;
-        } else if (b.tipoKey === "casa") {
-            bienDetalle = `<div style="font-size:0.75rem; color:#334155;">${escapeHtml([b.rubro, b.domicilio].filter(Boolean).join(" — "))}</div>`;
-        } else if (b.detalle) {
-            bienDetalle = `<div style="font-size:0.75rem; color:#334155;">${escapeHtml(b.detalle)}</div>`;
+        let estadoBadge = `<span class="badge badge-auto">Vigente</span>`;
+        if (stVigencia === "ANULADA") {
+            estadoBadge = `<span class="badge badge-anulada">Anulada</span>` +
+                (p.motivoAnulacion ? `<div class="muted-text" style="font-size:0.7rem;">${escapeHtml(p.motivoAnulacion)}</div>` : "");
+        } else if (stVigencia === "VENCIDA") {
+            estadoBadge = `<span class="badge badge-vencida">Vencida</span>`;
         }
 
-        const notaHtml = p.nota
-            ? `<div class="note-preview"><i class="fa-regular fa-note-sticky"></i> ${escapeHtml(p.nota)}</div>`
+        const origenBadge = p.origen === "EXCEL"
+            ? `<span class="badge badge-info" style="margin-top:0.2rem;">Excel</span>`
+            : `<span class="badge badge-manual" style="margin-top:0.2rem;">Manual</span>`;
+
+        const renuevaParent = p.renuevaDeId ? polizasById.get(p.renuevaDeId) : null;
+        const hiloHtml = renuevaParent
+            ? `<div class="muted-text" style="font-size:0.7rem; margin-top:0.2rem;"><i class="fa-solid fa-link"></i> Renueva #${escapeHtml(renuevaParent.numero)}</div>`
             : "";
 
-        const venceHoy = isCobranzaVenceHoy(p);
-        const effCobDate = getEffectiveCobranzaDate(p);
-        const cobranzaBadge = venceHoy
-            ? `<div class="cobranza-today-tag"><i class="fa-solid fa-bell"></i> Cobranza vence hoy${p.notaCobranza ? `: ${escapeHtml(p.notaCobranza)}` : ""}</div>`
-            : (normalizeSearchText(p.pago).includes("efectivo") && effCobDate && vigStatus === "VIGENTE"
-                ? `<div class="muted-text" style="font-size:0.7rem;">Vto. efectivo: ${formatDate(effCobDate)}</div>`
-                : "");
+        const b = p.bien || {};
+        const ramoText = p.ramo || b.tipo || "Riesgo";
+        let bienResumen = "";
+        if (isVehiculoRamo(ramoText)) {
+            const parts = [b.marca, b.modelo, b.anio, b.patente ? `Pat: ${b.patente}` : "", b.cobertura].filter(Boolean);
+            bienResumen = parts.join(" • ");
+        } else if (isInmuebleRamo(ramoText)) {
+            bienResumen = [b.rubro, b.domicilio].filter(Boolean).join(" • ");
+        } else {
+            bienResumen = b.detalle || "";
+        }
 
+        const notaHtml = p.nota ? `<div class="note-preview"><i class="fa-regular fa-note-sticky"></i> ${escapeHtml(p.nota)}</div>` : "";
+        const cliTagsHtml = (cliObj && Array.isArray(cliObj.etiquetas) && cliObj.etiquetas.length > 0)
+            ? `<div class="etiquetas-chips-wrap">${cliObj.etiquetas.map(tag => {
+                const isAlert = normalizeSearchText(tag).includes("no paga") || normalizeSearchText(tag).includes("moros");
+                return `<span class="etiqueta-chip ${isAlert ? "etiqueta-alerta" : ""}"><i class="fa-solid fa-tag"></i> ${escapeHtml(tag)}</span>`;
+            }).join("")}</div>`
+            : "";
         const checked = selectedPolizaIds.has(p.id) ? "checked" : "";
-        const anularBtn = vigStatus !== "ANULADA"
-            ? `<button class="btn-outline-xs btn-pol-action" style="color:#b91c1c; border-color:#fecaca;" onclick="openAnularPolizaModal('${p.id}')" title="Anular póliza"><i class="fa-solid fa-ban"></i> Anular</button>`
-            : `<button class="btn-secondary btn-pol-action" onclick="reactivarPoliza('${p.id}')" title="Reactivar póliza"><i class="fa-solid fa-rotate-left"></i> Activar</button>`;
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
             <td class="col-check">
                 <input type="checkbox" ${checked} onchange="togglePolizaSelection('${p.id}', this.checked)">
             </td>
-            <td><strong>#${escapeHtml(p.numero)}</strong></td>
             <td>
-                <div><strong>${escapeHtml(p.clienteNombre)}</strong></div>
+                <strong>#${escapeHtml(p.numero)}</strong>
+                <div>${origenBadge}</div>
+                ${hiloHtml}
+            </td>
+            <td>
+                <strong>${escapeHtml(p.clienteNombre)}</strong>
                 <div class="muted-text">DNI/CUIT: ${escapeHtml(p.clienteDni)}</div>
-            </td>
-            <td>
-                <span class="badge badge-info">${escapeHtml(ramoTexto)}</span>
-                <div style="margin-top:0.2rem;">${bienDetalle}</div>
-            </td>
-            <td><span class="badge ${compBadge}">${escapeHtml(p.compania)}</span></td>
-            <td>
-                <span class="${finClass}">${formatDate(p.finVigencia)}</span>
-                ${avisoVenc}
-            </td>
-            <td>
-                <div>${escapeHtml(p.pago)}</div>
-                ${cobranzaBadge}
+                ${cliTagsHtml}
                 ${notaHtml}
             </td>
-            <td>${estadoSimpleHtml}</td>
+            <td>
+                <strong>${escapeHtml(ramoText)}</strong>
+                ${bienResumen ? `<div class="muted-text">${escapeHtml(bienResumen)}</div>` : ""}
+            </td>
+            <td><span class="badge ${getCompanyBadgeClass(p.compania)}">${escapeHtml(p.compania)}</span></td>
+            <td>
+                <span class="${finClass}">${formatDate(p.finVigencia)}</span>
+                ${finExtra}
+            </td>
+            <td>${pagoHtml}</td>
+            <td>${estadoBadge}</td>
             <td>
                 <div class="actions-cell-nowrap">
-                    <button class="btn-primary btn-pol-action" onclick="verDetalle('${p.id}')" title="Ver detalle"><i class="fa-solid fa-eye"></i> Ver</button>
-                    <button class="btn-outline-dark btn-pol-action" onclick="openPolizaModal('${p.id}')" title="Editar póliza"><i class="fa-solid fa-pen"></i> Editar</button>
-                    ${anularBtn}
+                    <button class="btn-primary btn-pol-action" onclick="verDetalle('${p.id}')" title="Ver detalle"><i class="fa-solid fa-eye"></i></button>
+                    <button class="btn-outline-dark btn-pol-action" onclick="openPolizaModal('${p.id}')" title="Editar"><i class="fa-solid fa-pen"></i></button>
+                    ${stVigencia !== "ANULADA" ? `<button class="btn-warning btn-pol-action" onclick="openAnularPolizaModal('${p.id}')" title="Anular póliza"><i class="fa-solid fa-ban"></i></button>` : `<button class="btn-secondary btn-pol-action" onclick="reactivarPoliza('${p.id}')" title="Reactivar póliza"><i class="fa-solid fa-rotate-left"></i> Activar</button>`}
+                    <button class="btn-danger btn-pol-action" onclick="eliminarPoliza('${p.id}')" title="Eliminar"><i class="fa-solid fa-trash"></i></button>
                 </div>
             </td>
         `;
@@ -3937,19 +4204,27 @@ function renderPolizas() {
 }
 
 function verDetalle(id) {
-    const p = DB.getPolizas().find(item => item.id === id);
+    const allPolizas = DB.getPolizas();
+    const p = allPolizas.find(item => item.id === id);
     if (!p) return;
 
+    const stVigencia = getPolizaVigenciaStatus(p);
     const b = p.bien || {};
+    const ramoText = p.ramo || b.tipo || "Riesgo";
+    const cliObj = DB.getClientes().find(c => c.id === p.clienteId);
+
     let bienHtml = "";
-    if (b.tipoKey === "auto") {
+    if (isVehiculoRamo(ramoText)) {
         bienHtml = `
-            <p><strong>Vehículo:</strong> ${escapeHtml(b.marca || "-")} ${escapeHtml(b.modelo || "-")} (${escapeHtml(b.anio || "-")})</p>
-            <p><strong>Patente / Dominio:</strong> ${escapeHtml(b.patente || "-")}</p>
-            <p><strong>N° Motor:</strong> ${escapeHtml(b.motor || "-")} | <strong>N° Chasis:</strong> ${escapeHtml(b.chasis || "-")}</p>
+            <p><strong>Marca:</strong> ${escapeHtml(b.marca || "-")}</p>
+            <p><strong>Modelo:</strong> ${escapeHtml(b.modelo || "-")}</p>
+            <p><strong>Año:</strong> ${escapeHtml(b.anio || "-")}</p>
+            <p><strong>Patente:</strong> ${escapeHtml(b.patente || "-")}</p>
+            <p><strong>N° Motor:</strong> ${escapeHtml(b.motor || "-")}</p>
+            <p><strong>N° Chasis:</strong> ${escapeHtml(b.chasis || "-")}</p>
             <p><strong>Cobertura:</strong> ${escapeHtml(b.cobertura || "-")}</p>
         `;
-    } else if (b.tipoKey === "casa") {
+    } else if (isInmuebleRamo(ramoText)) {
         bienHtml = `
             <p><strong>Rubro / Uso:</strong> ${escapeHtml(b.rubro || "-")}</p>
             <p><strong>Domicilio del Riesgo:</strong> ${escapeHtml(b.domicilio || "-")}</p>
@@ -3958,54 +4233,73 @@ function verDetalle(id) {
         bienHtml = `<p><strong>Detalle del Riesgo:</strong> ${escapeHtml(b.detalle || "-")}</p>`;
     }
 
-    const vigStatus = getPolizaVigenciaStatus(p);
-    const estadoDetalle = vigStatus === "ANULADA"
-        ? `<span class="badge badge-anulada">Anulada</span> (${escapeHtml(p.motivoAnulacion || "Sin motivo")} el ${formatDate(p.fechaAnulacion)})`
-        : vigStatus === "VENCIDA"
-            ? `<span class="badge badge-vencida">Vencida</span>`
-            : `<span class="badge badge-auto">Vigente</span>`;
+    const anulacionHtml = stVigencia === "ANULADA"
+        ? `<p style="color:#b91c1c;"><strong>Anulada:</strong> ${escapeHtml(p.motivoAnulacion || "Sin motivo")} el ${formatDate(p.fechaAnulacion)}</p>`
+        : `<p><strong>Estado de vigencia:</strong> ${stVigencia}</p>`;
 
-    const hilo = getPolizaHilo(p.id);
-    const hiloHtml = hilo.length > 0
-        ? `<hr><p><strong><i class="fa-solid fa-link"></i> Hilo de Renovaciones de esta Póliza:</strong></p>` +
-          hilo.map(h => `<div style="font-size:0.8rem; margin-bottom:0.25rem;">• Póliza <strong>#${escapeHtml(h.numero)}</strong> (${escapeHtml(h.compania)}) — ${formatDate(h.inicioVigencia)} al ${formatDate(h.finVigencia)} [${getPolizaVigenciaStatus(h)}]</div>`).join("")
-        : "";
+    const isEfectivo = normalizeSearchText(p.pago).includes("efectivo");
+    const historialPagos = Array.isArray(p.historialPagos) ? p.historialPagos : [];
+    const historialPagosHtml = `
+        <hr>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.45rem;">
+            <h4 style="margin:0; color:#047857;"><i class="fa-solid fa-clock-rotate-left"></i> Historial de Pagos y Avisos en Efectivo (${historialPagos.length})</h4>
+            ${(isEfectivo && stVigencia === "VIGENTE" && p.avisoCobranzaActivo !== false) ? `
+                <button type="button" class="btn-secondary btn-xs" onclick="marcarCobranzaEfectivoPagada('${p.id}')">
+                    <i class="fa-solid fa-check"></i> Pagó (programar +1 mes)
+                </button>
+            ` : ""}
+        </div>
+        ${historialPagos.length > 0 ? historialPagos.map(h => `
+            <div class="gestion-item-row" style="background:#f0fdf4; border-color:#bbf7d0; display:flex; justify-content:space-between; align-items:flex-start; gap:0.6rem;">
+                <div>
+                    <div class="gestion-item-time" style="color:#047857;">Registrado: ${escapeHtml(h.fechaPagoRegistrado || "-")}</div>
+                    <div class="gestion-item-text">
+                        Cuota / Vto pagado: <strong>${formatDate(h.fechaVencimientoPagada)}</strong> → Próximo aviso programado: <strong>${formatDate(h.proximoVencimientoProgramado)}</strong>
+                        ${h.nota ? `<div class="muted-text">Nota: ${escapeHtml(h.nota)}</div>` : ""}
+                    </div>
+                </div>
+                <button type="button" class="btn-outline-xs" style="color:#b91c1c; border-color:#fecaca; white-space:nowrap;" onclick="anularPagoEfectivo('${p.id}', '${h.id}')" title="Anular este pago (por si se marcó Pagó por error)">
+                    <i class="fa-solid fa-rotate-left"></i> Anular pago
+                </button>
+            </div>
+        `).join("") : `<p class="muted-text">Aún no se registraron pagos en esta póliza.</p>`}
+    `;
 
     const adjuntos = Array.isArray(p.adjuntos) ? p.adjuntos : [];
     const adjuntosHtml = adjuntos.length > 0
-        ? `<hr><p><strong><i class="fa-solid fa-paperclip"></i> Adjuntos de la póliza (${adjuntos.length}):</strong></p>` +
-          adjuntos.map(a => `
-            <div class="material-item">
-                <span><strong>${escapeHtml(a.nombre)}</strong> <small class="muted-text">(${escapeHtml(a.tamano || "")})</small></span>
+        ? `<hr><h4>Adjuntos de la póliza (${adjuntos.length})</h4>` + adjuntos.map(att => `
+            <div class="attachment-row">
+                <div><strong>${escapeHtml(att.nombre)}</strong> <span class="muted-text">${escapeHtml(att.tamano || "")}</span></div>
                 <div class="actions-cell">
-                    ${a.dataUrl ? `
-                        <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(a.nombre)}', '${escapeAttr(a.dataUrl)}', '${escapeAttr(a.tipo || "")}', '${escapeAttr(a.nombre)}')">
-                            <i class="fa-solid fa-eye"></i> Ver
-                        </button>
-                        <a href="${a.dataUrl}" download="${escapeAttr(a.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">
-                            <i class="fa-solid fa-download"></i> Bajar
-                        </a>
-                    ` : `<span class="muted-text">Sin archivo</span>`}
+                    ${att.dataUrl ? `
+                        <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(att.nombre)}', '${escapeAttr(att.dataUrl)}', '${escapeAttr(att.tipo || "")}', '${escapeAttr(att.nombre)}')">Ver</button>
+                        <a href="${att.dataUrl}" download="${escapeAttr(att.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">Bajar</a>
+                    ` : ""}
                 </div>
             </div>
-          `).join("")
+        `).join("")
+        : "";
+
+    const cliTagsDetalle = (cliObj && Array.isArray(cliObj.etiquetas) && cliObj.etiquetas.length > 0)
+        ? `<p><strong>Etiquetas del asegurado:</strong> ${cliObj.etiquetas.map(t => `<span class="etiqueta-chip"><i class="fa-solid fa-tag"></i> ${escapeHtml(t)}</span>`).join(" ")}</p>`
         : "";
 
     document.getElementById("detalle-body").innerHTML = `
-        <p><strong>Compañía:</strong> ${escapeHtml(p.compania)} | <strong>Póliza N°:</strong> ${escapeHtml(p.numero)} | <strong>Ramo:</strong> ${escapeHtml(p.ramo || b.tipo || "-")}</p>
-        <p><strong>Estado:</strong> ${estadoDetalle}</p>
+        <p><strong>Compañía:</strong> ${escapeHtml(p.compania)} | <strong>Póliza N°:</strong> #${escapeHtml(p.numero)}</p>
         <p><strong>Asegurado:</strong> ${escapeHtml(p.clienteNombre)} (DNI/CUIT: ${escapeHtml(p.clienteDni)})</p>
-        <p><strong>Contacto:</strong> Tel: ${escapeHtml(p.clienteTelefono || "-")} | Mail: ${escapeHtml(p.clienteMail || "-")} | Domicilio: ${escapeHtml(p.clienteDomicilio || "-")}</p>
-        ${p.clienteNota ? `<p><strong>Nota del asegurado:</strong> ${escapeHtml(p.clienteNota)}</p>` : ""}
+        <p><strong>Contacto:</strong> ${escapeHtml(p.clienteTelefono || "-")} • ${escapeHtml(p.clienteMail || "-")} • ${escapeHtml(p.clienteDomicilio || "-")}</p>
+        ${cliTagsDetalle}
+        ${anulacionHtml}
         <hr>
+        <p><strong>Ramo:</strong> ${escapeHtml(ramoText)}</p>
         ${bienHtml}
         <hr>
-        <p><strong>Vigencia:</strong> Desde ${formatDate(p.inicioVigencia)} hasta ${formatDate(p.finVigencia)}</p>
+        <p><strong>Inicio Vigencia:</strong> ${formatDate(p.inicioVigencia)} | <strong>Fin Vigencia:</strong> ${formatDate(p.finVigencia)}</p>
         <p><strong>Forma de Pago:</strong> ${escapeHtml(p.pago)}</p>
-        ${normalizeSearchText(p.pago).includes("efectivo") ? `<p><strong>Cobranza en efectivo:</strong> Vence ${formatDate(getEffectiveCobranzaDate(p))} ${p.notaCobranza ? `• Nota: ${escapeHtml(p.notaCobranza)}` : ""}</p>` : ""}
-        <p><strong>Renovación Automática:</strong> ${p.noRenovacionAuto ? "NO (avisa 15 días antes)" : "Sí"}</p>
+        ${isEfectivo ? `<p><strong>Vencimiento / Aviso Efectivo:</strong> ${formatDate(getEffectiveCobranzaDate(p))} (${p.avisoCobranzaActivo !== false ? "Aviso activo" : "Aviso desactivado"}) ${p.notaCobranza ? `— <em>${escapeHtml(p.notaCobranza)}</em>` : ""}</p>` : ""}
+        <p><strong>Renovación Automática:</strong> ${p.noRenovacionAuto ? "NO (Aviso 15 días antes)" : "Sí"}</p>
         ${p.nota ? `<p><strong>Nota de la póliza:</strong> ${escapeHtml(p.nota)}</p>` : ""}
-        ${hiloHtml}
+        ${historialPagosHtml}
         ${adjuntosHtml}
     `;
 
@@ -4014,14 +4308,13 @@ function verDetalle(id) {
         openPolizaModal(p.id);
     };
 
-    document.getElementById("btn-detalle-anular").onclick = () => {
-        closeModal("modal-detalle");
-        openAnularPolizaModal(p.id);
-    };
+    const btnAnular = document.getElementById("btn-detalle-anular");
+    btnAnular.classList.toggle("hidden", stVigencia === "ANULADA");
+    btnAnular.onclick = () => openAnularPolizaModal(p.id);
 
     document.getElementById("btn-detalle-siniestro").onclick = () => {
         closeModal("modal-detalle");
-        openSiniestroModal(null, p);
+        openSiniestroModal(null, p.clienteId, p.id);
     };
 
     openModal("modal-detalle");
@@ -4132,7 +4425,8 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                         domicilio: item.domicilio || "",
                         telefono: item.telefono || "",
                         mail: item.mail || "",
-                        nota: item.nota || ""
+                        nota: item.nota || "",
+                        etiquetas: []
                     };
                     clientes.push(cliente);
                     clientesCreados++;
@@ -4207,8 +4501,23 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     finVigencia: item.finVigencia || getTodayIsoLocal(),
                     bien: bienObj,
                     adjuntos: existingPolIdx >= 0 && Array.isArray(polizas[existingPolIdx].adjuntos) ? polizas[existingPolIdx].adjuntos : [],
-                    noRenovacionAuto: false
+                    noRenovacionAuto: existingPolIdx >= 0 ? Boolean(polizas[existingPolIdx].noRenovacionAuto) : false,
+                    origen: existingPolIdx >= 0 ? (polizas[existingPolIdx].origen || "EXCEL") : "EXCEL",
+                    historialPagos: existingPolIdx >= 0 && Array.isArray(polizas[existingPolIdx].historialPagos) ? polizas[existingPolIdx].historialPagos : []
                 };
+
+                // Cobranza en efectivo (nuevo): conservar lo ya cargado o programar aviso al vencimiento
+                const esEfectivoImp = normalizeSearchText(polizaObj.pago).includes("efectivo");
+                if (existingPolIdx >= 0) {
+                    const prev = polizas[existingPolIdx];
+                    polizaObj.vencimientoEfectivo = esEfectivoImp ? (prev.vencimientoEfectivo || polizaObj.finVigencia) : "";
+                    polizaObj.avisoCobranzaActivo = esEfectivoImp ? (prev.avisoCobranzaActivo !== false) : false;
+                    polizaObj.notaCobranza = prev.notaCobranza || "";
+                } else {
+                    polizaObj.vencimientoEfectivo = esEfectivoImp ? polizaObj.finVigencia : "";
+                    polizaObj.avisoCobranzaActivo = esEfectivoImp;
+                    polizaObj.notaCobranza = "";
+                }
 
                 if (existingPolIdx >= 0) {
                     polizas[existingPolIdx] = polizaObj;
@@ -4241,6 +4550,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             closeModal("modal-masiva");
             document.getElementById("form-masiva").reset();
             populateClientesSelect();
+            populateClienteEtiquetasFilter();
             renderCompanyFiltersAndSelects();
             renderPolizas();
             renderClientesPage();
@@ -4455,7 +4765,7 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
 
 function mapExcelRamo(raw, patente, motor, chasis, marca) {
     const t = normalizeSearchText(raw);
-    if (t.includes("moto")) return "Motovehículo";
+    if (/\bmoto/.test(t)) return "Motovehículo";
     if (t.includes("flota")) return "Flota";
     if (t.includes("combinado") || t.includes("hogar") || t.includes("familiar")) return "Combinado familiar";
     if (t.includes("comercio") || t.includes("integral")) return "Integral de comercio";
@@ -4496,8 +4806,18 @@ function parseExcelDateToIso(val) {
 }
 
 // ==========================================
-// 7. SINIESTROS (CON TRAMITADOR, GESTIONES, DÍAS RESALTADOS Y DOCS)
+// 7. SINIESTROS (CON HISTORIAL DE GESTIONES, TRAMITADOR, DOCS Y AVISOS)
 // ==========================================
+const siniestroClientePicker = createClientePicker({
+    selectId: "sin-cliente",
+    searchId: "sin-cliente-search",
+    hintId: "sin-cliente-hint",
+    onSelect: (id) => populateSiniestroPolizasSelect(id)
+});
+
+const filterSiniestroClienteOptions = () => siniestroClientePicker.filter();
+const onSelectSiniestroCliente = () => siniestroClientePicker.onSelect();
+
 function populateSiniestroCompanyFilter() {
     const sel = document.getElementById("filter-siniestro-compania");
     if (!sel) return;
@@ -4513,16 +4833,303 @@ function populateSiniestroCompanyFilter() {
     });
 }
 
-function setSiniestroStatusFilter(status, btnEl) {
-    currentSiniestroStatusFilter = status;
-    siniestrosCurrentPage = 1;
-    document.querySelectorAll('[data-siniestro-status]').forEach(b => b.classList.remove("active"));
-    if (btnEl) btnEl.classList.add("active");
+function populateSiniestroPolizasSelect(clienteId, selectedPolizaId = "") {
+    const polSel = document.getElementById("sin-poliza");
+    const compSel = document.getElementById("sin-compania");
+    if (!polSel) return;
 
+    const vigentes = DB.getPolizas().filter(p =>
+        p.clienteId === clienteId && getPolizaVigenciaStatus(p) === "VIGENTE"
+    );
+
+    polSel.innerHTML = "";
+    if (!clienteId) {
+        polSel.innerHTML = `<option value="">Seleccione primero un asegurado...</option>`;
+        return;
+    }
+
+    if (vigentes.length === 0) {
+        polSel.innerHTML = `<option value="">Este asegurado no tiene pólizas vigentes</option>`;
+        return;
+    }
+
+    vigentes.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.dataset.compania = p.compania;
+        opt.dataset.numero = p.numero;
+        const ramoLabel = p.ramo || (p.bien && p.bien.tipo) || "Riesgo";
+        opt.textContent = `#${p.numero} — ${p.compania} (${ramoLabel})`;
+        if (p.id === selectedPolizaId) opt.selected = true;
+        polSel.appendChild(opt);
+    });
+
+    if (!polSel.value && vigentes.length > 0) {
+        polSel.value = vigentes[0].id;
+    }
+
+    const chosen = vigentes.find(p => p.id === polSel.value);
+    if (chosen && compSel && Array.from(compSel.options).some(o => o.value === chosen.compania)) {
+        compSel.value = chosen.compania;
+    }
+}
+
+function onSiniestroCompaniaChange() {
+    // Mantiene la compañía elegida en el selector
+}
+
+function renderSiniestroGestionesTemp() {
+    const listEl = document.getElementById("sin-gestiones-list");
+    if (!listEl) return;
+    if (tempSiniestroGestiones.length === 0) {
+        listEl.innerHTML = `<span class="muted-text">Aún no hay gestiones registradas en este siniestro.</span>`;
+        return;
+    }
+    listEl.innerHTML = tempSiniestroGestiones.map((g, idx) => `
+        <div class="gestion-item-row">
+            <div>
+                <div class="gestion-item-time"><i class="fa-regular fa-clock"></i> ${escapeHtml(g.fechaHora)}</div>
+                <div class="gestion-item-text">${escapeHtml(g.texto)}</div>
+            </div>
+            <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="quitarGestionSiniestroTemp(${idx})" title="Quitar gestión">×</button>
+        </div>
+    `).join("");
+}
+
+function agregarGestionSiniestroTemp() {
+    const txtInp = document.getElementById("sin-nueva-gestion-texto");
+    const fhInp = document.getElementById("sin-nueva-gestion-fechahora");
+    if (!txtInp) return;
+    const texto = txtInp.value.trim();
+    if (!texto) {
+        alert("Escribí el detalle de la gestión realizada.");
+        return;
+    }
+    const fechaHora = formatDateTimeFromInput(fhInp ? fhInp.value : "");
+    tempSiniestroGestiones.unshift({
+        id: nextUid("GES"),
+        fechaHora,
+        texto
+    });
+    txtInp.value = "";
+    if (fhInp) fhInp.value = formatDateTimeInputValue(new Date());
+    renderSiniestroGestionesTemp();
+}
+
+function quitarGestionSiniestroTemp(idx) {
+    tempSiniestroGestiones.splice(idx, 1);
+    renderSiniestroGestionesTemp();
+}
+
+function renderSiniestroDocsTemp() {
+    const listEl = document.getElementById("sin-docs-list");
+    if (!listEl) return;
+    if (tempSiniestroDocs.length === 0) {
+        listEl.innerHTML = `<span class="muted-text">Sin documentación adjunta todavía.</span>`;
+        return;
+    }
+    listEl.innerHTML = tempSiniestroDocs.map((doc, idx) => {
+        const isImg = (doc.tipo || "").startsWith("image/") || (doc.dataUrl || "").startsWith("data:image/");
+        return `
+            <div class="attachment-row">
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                    ${isImg && doc.dataUrl ? `<img src="${doc.dataUrl}" class="attachment-thumb" alt="${escapeAttr(doc.nombre)}">` : `<i class="fa-regular fa-file-lines"></i>`}
+                    <div>
+                        <strong>${escapeHtml(doc.nombre)}</strong>
+                        <div class="muted-text" style="font-size:0.7rem;">${escapeHtml(doc.tamano || "")}</div>
+                    </div>
+                </div>
+                <div class="actions-cell">
+                    ${doc.dataUrl ? `<button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(doc.nombre)}', '${escapeAttr(doc.dataUrl)}', '${escapeAttr(doc.tipo || "")}', '${escapeAttr(doc.nombre)}')">Ver</button>` : ""}
+                    <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="quitarDocSiniestroTemp(${idx})">×</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+function quitarDocSiniestroTemp(idx) {
+    tempSiniestroDocs.splice(idx, 1);
+    renderSiniestroDocsTemp();
+}
+
+function agregarDocsSiniestroTemp() {
+    const inp = document.getElementById("sin-docs-input");
+    if (!inp || !inp.files.length) {
+        alert("Seleccioná uno o más documentos o fotos del siniestro.");
+        return;
+    }
+    const files = Array.from(inp.files);
+    const maxBytes = 2.5 * 1024 * 1024;
+
+    files.forEach(file => {
+        const sizeLabel = file.size < 1024 * 1024
+            ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+            : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+
+        if (file.size <= maxBytes) {
+            const reader = new FileReader();
+            reader.onload = function (evt) {
+                tempSiniestroDocs.push({
+                    id: nextUid("SDOC"),
+                    nombre: file.name,
+                    tipo: file.type || "archivo",
+                    tamano: sizeLabel,
+                    dataUrl: evt.target.result
+                });
+                renderSiniestroDocsTemp();
+            };
+            reader.readAsDataURL(file);
+        } else {
+            tempSiniestroDocs.push({
+                id: nextUid("SDOC"),
+                nombre: file.name,
+                tipo: file.type || "archivo",
+                tamano: `${sizeLabel} (sin vista previa)`,
+                dataUrl: ""
+            });
+            renderSiniestroDocsTemp();
+        }
+    });
+
+    inp.value = "";
+}
+
+function openSiniestroModal(siniestroId = null, preselectedClienteId = null, preselectedPolizaId = null) {
+    const form = document.getElementById("form-siniestro");
+    form.reset();
+    document.getElementById("sin-id").value = "";
+    fillCompanySelect("sin-compania", DB.getCompanias());
+    tempSiniestroDocs = [];
+    tempSiniestroGestiones = [];
+    const fhInp = document.getElementById("sin-nueva-gestion-fechahora");
+    if (fhInp) fhInp.value = formatDateTimeInputValue(new Date());
+
+    if (siniestroId) {
+        const s = DB.getSiniestros().find(item => item.id === siniestroId);
+        if (s) {
+            document.getElementById("modal-siniestro-title").innerHTML = `<i class="fa-solid fa-pen"></i> Editar Siniestro #${escapeHtml(s.numero)}`;
+            document.getElementById("sin-id").value = s.id;
+            siniestroClientePicker.populate(s.clienteId || "");
+            if (s.compania) document.getElementById("sin-compania").value = s.compania;
+            populateSiniestroPolizasSelect(s.clienteId || "", s.polizaId || "");
+            document.getElementById("sin-numero").value = s.numero;
+            document.getElementById("sin-fecha").value = s.fecha || "";
+            document.getElementById("sin-estado").value = s.estado || "ABIERTO";
+            const tram = s.tramitador || {};
+            document.getElementById("sin-tramitador-nombre").value = tram.nombre || "";
+            document.getElementById("sin-tramitador-tel").value = tram.telefono || "";
+            document.getElementById("sin-tramitador-mail").value = tram.mail || "";
+            document.getElementById("sin-detalle").value = s.detalle || "";
+            document.getElementById("sin-aviso-texto").value = s.avisoTexto || "";
+            document.getElementById("sin-aviso-fecha").value = s.avisoFecha || "";
+            document.getElementById("sin-aviso-resuelto").checked = !!s.avisoResuelto;
+            tempSiniestroDocs = Array.isArray(s.documentos) ? [...s.documentos] : [];
+            tempSiniestroGestiones = Array.isArray(s.gestiones) ? [...s.gestiones] : [];
+        }
+    } else {
+        document.getElementById("modal-siniestro-title").innerHTML = `<i class="fa-solid fa-car-burst"></i> Nuevo Siniestro`;
+        document.getElementById("sin-fecha").value = getTodayIsoLocal();
+        document.getElementById("sin-estado").value = "ABIERTO";
+        if (preselectedClienteId) {
+            siniestroClientePicker.populate(preselectedClienteId);
+            populateSiniestroPolizasSelect(preselectedClienteId, preselectedPolizaId || "");
+        } else {
+            siniestroClientePicker.populate("");
+            populateSiniestroPolizasSelect("", "");
+        }
+        if (preselectedPolizaId) {
+            const p = DB.getPolizas().find(item => item.id === preselectedPolizaId);
+            if (p) {
+                siniestroClientePicker.populate(p.clienteId);
+                document.getElementById("sin-compania").value = p.compania;
+                populateSiniestroPolizasSelect(p.clienteId, p.id);
+            }
+        }
+    }
+
+    renderSiniestroGestionesTemp();
+    renderSiniestroDocsTemp();
+    openModal("modal-siniestro");
+}
+
+document.getElementById("form-siniestro").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const existingId = document.getElementById("sin-id").value;
+    const clienteId = document.getElementById("sin-cliente").value;
+    const cliente = DB.getClientes().find(c => c.id === clienteId);
+    const polizaId = document.getElementById("sin-poliza").value;
+    const poliza = DB.getPolizas().find(p => p.id === polizaId);
+
+    if (!cliente) {
+        alert("Seleccione un asegurado válido.");
+        return;
+    }
+    if (!poliza) {
+        alert("Seleccione una póliza vigente asociada al asegurado.");
+        return;
+    }
+
+    const compania = document.getElementById("sin-compania").value || poliza.compania;
+    const numero = document.getElementById("sin-numero").value.trim();
+    const fecha = document.getElementById("sin-fecha").value;
+    const estado = document.getElementById("sin-estado").value;
+    const tramitador = {
+        nombre: document.getElementById("sin-tramitador-nombre").value.trim(),
+        telefono: document.getElementById("sin-tramitador-tel").value.trim(),
+        mail: document.getElementById("sin-tramitador-mail").value.trim()
+    };
+    const detalle = document.getElementById("sin-detalle").value.trim();
+    const avisoTexto = document.getElementById("sin-aviso-texto").value.trim();
+    const avisoFecha = document.getElementById("sin-aviso-fecha").value;
+    const avisoResuelto = document.getElementById("sin-aviso-resuelto").checked;
+
+    const pendingGestTxt = document.getElementById("sin-nueva-gestion-texto")?.value.trim();
+    if (pendingGestTxt) {
+        const pendingFh = document.getElementById("sin-nueva-gestion-fechahora")?.value || "";
+        tempSiniestroGestiones.unshift({
+            id: nextUid("GES"),
+            fechaHora: formatDateTimeFromInput(pendingFh),
+            texto: pendingGestTxt
+        });
+    }
+
+    const siniestroObj = {
+        id: existingId || nextUid("SIN"),
+        clienteId: cliente.id,
+        clienteNombre: cliente.nombre,
+        clienteDni: cliente.dni,
+        polizaId: poliza.id,
+        polizaNumero: poliza.numero,
+        compania,
+        numero,
+        fecha,
+        estado,
+        tramitador,
+        detalle,
+        gestiones: [...tempSiniestroGestiones],
+        documentos: [...tempSiniestroDocs],
+        avisoTexto,
+        avisoFecha,
+        avisoResuelto
+    };
+
+    DB.upsertSiniestro(siniestroObj);
+    closeModal("modal-siniestro");
+    renderSiniestros();
+    syncSystemNotifications();
+    renderInicioClosableNotices();
+});
+
+function setSiniestroStatusFilter(status, btnElement) {
+    currentSiniestroStatusFilter = status;
+    document.querySelectorAll('[data-siniestro-status]').forEach(b => b.classList.remove("active"));
+    if (btnElement) btnElement.classList.add("active");
     const sortWrap = document.getElementById("siniestro-gestion-sort-wrap");
     if (sortWrap) {
         sortWrap.classList.toggle("hidden", status !== "ACTIVOS");
     }
+    siniestrosCurrentPage = 1;
     renderSiniestros();
 }
 
@@ -4531,285 +5138,26 @@ document.getElementById("search-siniestros").addEventListener("input", () => {
     renderSiniestros();
 });
 
-function populateSiniestroClientesSelect(selectedId = "") {
-    populateClientePicker("sin", selectedId);
-}
-
-function filterSiniestroClienteOptions() {
-    filterClientePickerOptions("sin");
-}
-
-function onSelectSiniestroCliente() {
-    const cliente = handleClientePicked("sin");
-    if (cliente) {
-        populateSiniestroPolizasSelect(cliente.id, "");
-    }
-}
-
-function onSiniestroCompaniaChange() {
-    const clienteId = document.getElementById("sin-cliente").value;
-    const currentPolId = document.getElementById("sin-poliza").value;
-    populateSiniestroPolizasSelect(clienteId, currentPolId);
-}
-
-function populateSiniestroPolizasSelect(clienteId, selectedPolizaId = "") {
-    const polSelect = document.getElementById("sin-poliza");
-    if (!polSelect) return;
-
-    if (!clienteId) {
-        polSelect.innerHTML = `<option value="">Seleccione primero un asegurado...</option>`;
-        return;
-    }
-
-    const compFilter = document.getElementById("sin-compania")?.value || "";
-    const vigentesCliente = DB.getPolizas().filter(p =>
-        p.clienteId === clienteId &&
-        getPolizaVigenciaStatus(p) === "VIGENTE" &&
-        (!compFilter || p.compania === compFilter || p.id === selectedPolizaId)
-    );
-
-    if (vigentesCliente.length === 0) {
-        polSelect.innerHTML = `<option value="">Este asegurado no tiene pólizas vigentes asociadas</option>`;
-        return;
-    }
-
-    polSelect.innerHTML = "";
-    vigentesCliente.forEach(p => {
-        const opt = document.createElement("option");
-        opt.value = p.id;
-        const ramoStr = p.ramo || (p.bien && p.bien.tipo) || "Riesgo";
-        const patStr = p.bien && p.bien.patente ? ` • ${p.bien.patente}` : "";
-        opt.textContent = `Póliza #${p.numero} (${p.compania} • ${ramoStr}${patStr}) — Vto ${formatDate(p.finVigencia)}`;
-        if (p.id === selectedPolizaId) opt.selected = true;
-        polSelect.appendChild(opt);
-    });
-}
-
-function agregarGestionSiniestroTemp() {
-    const txtInp = document.getElementById("sin-nueva-gestion-texto");
-    const dtInp = document.getElementById("sin-nueva-gestion-fechahora");
-    if (!txtInp) return;
-
-    const texto = txtInp.value.trim();
-    if (!texto) {
-        alert("Escribí el detalle de la gestión realizada.");
-        return;
-    }
-
-    const fechaHora = dtInp && dtInp.value ? formatDateTimeFromInput(dtInp.value) : formatNowDateTime();
-    tempSiniestroGestiones.unshift({
-        id: nextUid("GES"),
-        fechaHora,
-        texto
-    });
-
-    txtInp.value = "";
-    if (dtInp) dtInp.value = formatDateTimeInputValue(new Date());
-    renderTempSiniestroGestiones();
-}
-
-function eliminarGestionSiniestroTemp(id) {
-    tempSiniestroGestiones = tempSiniestroGestiones.filter(g => g.id !== id);
-    renderTempSiniestroGestiones();
-}
-
-function renderTempSiniestroGestiones() {
-    const box = document.getElementById("sin-gestiones-list");
-    if (!box) return;
-    if (tempSiniestroGestiones.length === 0) {
-        box.innerHTML = `<span class="muted-text">Aún no se cargaron gestiones para este siniestro.</span>`;
-        return;
-    }
-
-    box.innerHTML = tempSiniestroGestiones.map(g => `
-        <div class="gestion-item-row">
-            <div>
-                <div class="gestion-item-time"><i class="fa-regular fa-clock"></i> ${escapeHtml(g.fechaHora)}</div>
-                <div class="gestion-item-text">${escapeHtml(g.texto)}</div>
-            </div>
-            <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarGestionSiniestroTemp('${g.id}')">
-                <i class="fa-solid fa-trash"></i>
-            </button>
-        </div>
-    `).join("");
-}
-
-function agregarDocsSiniestroTemp() {
-    const inp = document.getElementById("sin-docs-input");
-    if (!inp || !inp.files.length) {
-        alert("Seleccioná uno o más documentos (denuncia policial, fotos, presupuestos, etc.).");
-        return;
-    }
-    readFilesAsAttachments(inp.files, tempSiniestroDocs, renderTempSiniestroDocs);
-    inp.value = "";
-}
-
-function eliminarDocSiniestroTemp(id) {
-    tempSiniestroDocs = tempSiniestroDocs.filter(d => d.id !== id);
-    renderTempSiniestroDocs();
-}
-
-function renderTempSiniestroDocs() {
-    renderTempAttachmentList(tempSiniestroDocs, "sin-docs-list", "fa-regular fa-file-pdf", "eliminarDocSiniestroTemp");
-}
-
-function openSiniestroModal(siniestroId = null, prefillPoliza = null) {
-    populateSiniestroCompanyFilter();
-    const comps = DB.getCompanias();
-    fillCompanySelect("sin-compania", comps);
-
-    const form = document.getElementById("form-siniestro");
-    form.reset();
-    document.getElementById("sin-id").value = "";
-    tempSiniestroDocs = [];
-    tempSiniestroGestiones = [];
-    const dtInp = document.getElementById("sin-nueva-gestion-fechahora");
-    if (dtInp) dtInp.value = formatDateTimeInputValue(new Date());
-
-    if (siniestroId) {
-        const s = DB.getSiniestros().find(item => item.id === siniestroId);
-        if (!s) return;
-
-        document.getElementById("modal-siniestro-title").innerHTML = `<i class="fa-solid fa-pen-to-square"></i> Editar Siniestro N° ${escapeHtml(s.numero)}`;
-        document.getElementById("sin-id").value = s.id;
-        populateSiniestroClientesSelect(s.clienteId || "");
-        if (!s.clienteId && s.clienteNombre) {
-            document.getElementById("sin-cliente-search").value = s.clienteNombre;
-        }
-        fillCompanySelect("sin-compania", comps, s.compania);
-        populateSiniestroPolizasSelect(s.clienteId || "", s.polizaId || "");
-
-        document.getElementById("sin-numero").value = s.numero;
-        document.getElementById("sin-fecha").value = s.fecha;
-        document.getElementById("sin-estado").value = SINIESTRO_ESTADOS[s.estado] ? s.estado : "ABIERTO";
-
-        const tram = s.tramitador || {};
-        document.getElementById("sin-tramitador-nombre").value = tram.nombre || "";
-        document.getElementById("sin-tramitador-tel").value = tram.telefono || "";
-        document.getElementById("sin-tramitador-mail").value = tram.mail || "";
-
-        document.getElementById("sin-detalle").value = s.detalle || "";
-        document.getElementById("sin-aviso-texto").value = s.avisoTexto || "";
-        document.getElementById("sin-aviso-fecha").value = s.avisoFecha || "";
-        document.getElementById("sin-aviso-resuelto").checked = !!s.avisoResuelto;
-
-        tempSiniestroGestiones = Array.isArray(s.gestiones) ? [...s.gestiones] : [];
-        tempSiniestroDocs = Array.isArray(s.documentos) ? [...s.documentos] : [];
-    } else if (prefillPoliza) {
-        document.getElementById("modal-siniestro-title").innerHTML = `<i class="fa-solid fa-car-burst"></i> Nuevo Siniestro para Póliza #${escapeHtml(prefillPoliza.numero)}`;
-        populateSiniestroClientesSelect(prefillPoliza.clienteId || "");
-        fillCompanySelect("sin-compania", comps, prefillPoliza.compania);
-        populateSiniestroPolizasSelect(prefillPoliza.clienteId || "", prefillPoliza.id);
-        document.getElementById("sin-fecha").value = getTodayIsoLocal();
-        document.getElementById("sin-estado").value = "ABIERTO";
+function toggleInlineSiniestroGestiones(siniestroId) {
+    if (expandedSiniestroGestionesIds.has(siniestroId)) {
+        expandedSiniestroGestionesIds.delete(siniestroId);
     } else {
-        document.getElementById("modal-siniestro-title").innerHTML = `<i class="fa-solid fa-car-burst"></i> Nuevo Siniestro`;
-        populateSiniestroClientesSelect("");
-        document.getElementById("sin-fecha").value = getTodayIsoLocal();
-        document.getElementById("sin-estado").value = "ABIERTO";
-    }
-
-    renderTempSiniestroGestiones();
-    renderTempSiniestroDocs();
-    openModal("modal-siniestro");
-}
-
-document.getElementById("form-siniestro").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const existingId = document.getElementById("sin-id").value;
-    const clienteId = document.getElementById("sin-cliente").value;
-    const clienteSearchRaw = document.getElementById("sin-cliente-search").value.trim();
-    const clienteObj = DB.getClientes().find(c => c.id === clienteId);
-
-    const clienteNombre = clienteObj ? clienteObj.nombre : clienteSearchRaw;
-    const clienteDni = clienteObj ? clienteObj.dni : "";
-
-    if (!clienteNombre) {
-        alert("Seleccione o escriba el nombre del asegurado/cliente.");
-        return;
-    }
-
-    const compania = document.getElementById("sin-compania").value;
-    const polizaId = document.getElementById("sin-poliza").value;
-    const polizaObj = DB.getPolizas().find(p => p.id === polizaId);
-
-    if (!polizaObj) {
-        alert("Seleccione una póliza vigente asociada al asegurado.");
-        return;
-    }
-
-    const numero = document.getElementById("sin-numero").value.trim();
-    const fecha = document.getElementById("sin-fecha").value;
-    const estado = document.getElementById("sin-estado").value;
-    const detalle = document.getElementById("sin-detalle").value.trim();
-    const avisoTexto = document.getElementById("sin-aviso-texto").value.trim();
-    const avisoFecha = document.getElementById("sin-aviso-fecha").value;
-    const avisoResuelto = document.getElementById("sin-aviso-resuelto").checked;
-
-    const tramitador = {
-        nombre: document.getElementById("sin-tramitador-nombre").value.trim(),
-        telefono: document.getElementById("sin-tramitador-tel").value.trim(),
-        mail: document.getElementById("sin-tramitador-mail").value.trim()
-    };
-
-    const gestionesFinales = [...tempSiniestroGestiones];
-    const pendienteTexto = document.getElementById("sin-nueva-gestion-texto")?.value.trim();
-    const pendienteDt = document.getElementById("sin-nueva-gestion-fechahora")?.value;
-    if (pendienteTexto) {
-        gestionesFinales.unshift({
-            id: nextUid("GES"),
-            fechaHora: pendienteDt ? formatDateTimeFromInput(pendienteDt) : formatNowDateTime(),
-            texto: pendienteTexto
-        });
-    }
-
-    const siniestroObj = {
-        id: existingId || nextUid("SIN"),
-        clienteId: clienteObj ? clienteObj.id : "",
-        clienteNombre,
-        clienteDni,
-        compania: compania || polizaObj.compania,
-        polizaId: polizaObj.id,
-        polizaNumero: polizaObj.numero,
-        numero,
-        fecha,
-        estado,
-        tramitador,
-        detalle,
-        gestiones: gestionesFinales,
-        documentos: [...tempSiniestroDocs],
-        avisoTexto,
-        avisoFecha,
-        avisoResuelto
-    };
-
-    DB.upsertSiniestro(siniestroObj);
-
-    if (avisoTexto && !avisoResuelto && !(SINIESTRO_ESTADOS[estado]?.closed)) {
-        pushNotification({
-            eventKey: `SIN_AVISO_${siniestroObj.id}_${avisoFecha || getTodayIsoLocal()}_${avisoTexto}`,
-            tipo: "Siniestro / Reclamo",
-            mensaje: `Sin. #${numero} (${clienteNombre}): ${avisoTexto}${avisoFecha ? ` (Fecha: ${formatDate(avisoFecha)})` : ""}.`
-        });
-    }
-
-    closeModal("modal-siniestro");
-    renderSiniestros();
-    syncSystemNotifications();
-    renderInicioClosableNotices();
-});
-
-function toggleSiniestroGestionesInline(id) {
-    if (expandedSiniestroGestionesIds.has(id)) {
-        expandedSiniestroGestionesIds.delete(id);
-    } else {
-        expandedSiniestroGestionesIds.add(id);
+        expandedSiniestroGestionesIds.add(siniestroId);
     }
     renderSiniestros();
 }
 
-function verHistorialSiniestroModal(id) {
-    const s = DB.getSiniestros().find(item => item.id === id);
+function toggleRelatoSiniestro(siniestroId) {
+    if (expandedSiniestroRelatoIds.has(siniestroId)) {
+        expandedSiniestroRelatoIds.delete(siniestroId);
+    } else {
+        expandedSiniestroRelatoIds.add(siniestroId);
+    }
+    renderSiniestros();
+}
+
+function verHistorialSiniestro(siniestroId) {
+    const s = DB.getSiniestros().find(item => item.id === siniestroId);
     if (!s) return;
 
     const stInfo = SINIESTRO_ESTADOS[s.estado] || { label: s.estado, badge: "badge-info", closed: false };
@@ -4818,13 +5166,7 @@ function verHistorialSiniestroModal(id) {
     const docs = Array.isArray(s.documentos) ? s.documentos : [];
     const dias = getDaysElapsedFromDate(s.fecha);
 
-    document.getElementById("historial-siniestro-titulo").innerHTML = `<i class="fa-solid fa-eye"></i> Historial Siniestro #${escapeHtml(s.numero)}`;
-
-    const tramHtml = (tram.nombre || tram.telefono || tram.mail)
-        ? `<p><strong>Tramitador asignado:</strong> ${escapeHtml(tram.nombre || "-")} ${tram.telefono ? `• Tel: ${escapeHtml(tram.telefono)}` : ""} ${tram.mail ? `• Mail: ${escapeHtml(tram.mail)}` : ""}</p>`
-        : `<p><strong>Tramitador asignado:</strong> <span class="muted-text">No cargado</span></p>`;
-
-    const gestHtml = gestiones.length > 0
+    const gestionesHtml = gestiones.length > 0
         ? gestiones.map(g => `
             <div class="gestion-item-row">
                 <div>
@@ -4833,39 +5175,46 @@ function verHistorialSiniestroModal(id) {
                 </div>
             </div>
         `).join("")
-        : `<p class="muted-text">No hay gestiones registradas.</p>`;
+        : `<p class="muted-text">No hay gestiones cargadas en este siniestro.</p>`;
 
     const docsHtml = docs.length > 0
-        ? docs.map(d => `
-            <div class="material-item">
-                <span><strong>${escapeHtml(d.nombre)}</strong> <small class="muted-text">(${escapeHtml(d.tamano || "")})</small></span>
+        ? docs.map(doc => `
+            <div class="attachment-row">
+                <div><strong>${escapeHtml(doc.nombre)}</strong> <span class="muted-text">${escapeHtml(doc.tamano || "")}</span></div>
                 <div class="actions-cell">
-                    ${d.dataUrl ? `
-                        <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(d.nombre)}', '${escapeAttr(d.dataUrl)}', '${escapeAttr(d.tipo || "")}', '${escapeAttr(d.nombre)}')">
-                            <i class="fa-solid fa-eye"></i> Ver
-                        </button>
-                        <a href="${d.dataUrl}" download="${escapeAttr(d.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">
-                            <i class="fa-solid fa-download"></i> Bajar
-                        </a>
-                    ` : `<span class="muted-text">Sin archivo</span>`}
+                    ${doc.dataUrl ? `
+                        <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(doc.nombre)}', '${escapeAttr(doc.dataUrl)}', '${escapeAttr(doc.tipo || "")}', '${escapeAttr(doc.nombre)}')">Ver</button>
+                        <a href="${doc.dataUrl}" download="${escapeAttr(doc.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">Bajar</a>
+                    ` : ""}
                 </div>
             </div>
         `).join("")
-        : `<p class="muted-text">No hay documentación adjunta.</p>`;
+        : `<p class="muted-text">Sin documentación adjunta.</p>`;
+
+    document.getElementById("historial-siniestro-titulo").innerHTML =
+        `<i class="fa-solid fa-eye"></i> Historial del Siniestro #${escapeHtml(s.numero)}`;
 
     document.getElementById("historial-siniestro-body").innerHTML = `
-        <p><strong>Siniestro N°:</strong> ${escapeHtml(s.numero)} | <strong>Fecha:</strong> ${formatDate(s.fecha)} ${dias !== null ? `(${dias} día(s) transcurridos)` : ""} | <strong>Estado:</strong> <span class="badge ${stInfo.badge}">${escapeHtml(stInfo.label)}</span></p>
-        <p><strong>Asegurado / Cliente:</strong> ${escapeHtml(s.clienteNombre)} ${s.clienteDni ? `(DNI/CUIT: ${escapeHtml(s.clienteDni)})` : ""}</p>
-        <p><strong>Compañía:</strong> ${escapeHtml(s.compania)} | <strong>Póliza N°:</strong> ${escapeHtml(s.polizaNumero)}</p>
-        ${tramHtml}
-        ${s.detalle ? `<p><strong>Detalle inicial:</strong> ${escapeHtml(s.detalle)}</p>` : ""}
-        ${s.avisoTexto ? `<p><strong>Aviso programado:</strong> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(Fecha: ${formatDate(s.avisoFecha)})` : ""} ${s.avisoResuelto ? `<span class="badge badge-auto">Realizado</span>` : `<span class="badge badge-warn">Pendiente</span>`}</p>` : ""}
+        <p><strong>Siniestro N°:</strong> #${escapeHtml(s.numero)} | <strong>Fecha:</strong> ${formatDate(s.fecha)} ${dias !== null ? `(${dias} día(s) transcurridos)` : ""}</p>
+        <p><strong>Estado:</strong> <span class="badge ${stInfo.badge}">${escapeHtml(stInfo.label)}</span></p>
+        <p><strong>Asegurado / Cliente:</strong> ${escapeHtml(s.clienteNombre)} (DNI/CUIT: ${escapeHtml(s.clienteDni || "-")})</p>
+        <p><strong>Compañía / Póliza:</strong> ${escapeHtml(s.compania)} — Póliza #${escapeHtml(s.polizaNumero)}</p>
+        ${(tram.nombre || tram.telefono || tram.mail) ? `
+            <div class="tramitador-inline-box" style="margin:0.5rem 0;">
+                <strong><i class="fa-solid fa-user-headset"></i> Tramitador asignado:</strong>
+                ${tram.nombre ? escapeHtml(tram.nombre) : "Sin nombre"}
+                ${tram.telefono ? ` • Tel: ${escapeHtml(tram.telefono)}` : ""}
+                ${tram.mail ? ` • Mail: ${escapeHtml(tram.mail)}` : ""}
+            </div>
+        ` : ""}
+        ${s.detalle ? `<p><strong>Detalle / Relato:</strong> ${escapeHtml(s.detalle)}</p>` : ""}
+        ${s.avisoTexto ? `<p><strong>Aviso programado:</strong> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""} ${s.avisoResuelto ? `<span class="badge badge-auto">Realizado</span>` : `<span class="badge badge-warn">Pendiente</span>`}</p>` : ""}
         <hr>
-        <p><strong><i class="fa-solid fa-timeline"></i> Gestiones (${gestiones.length}):</strong></p>
-        <div class="gestiones-timeline">${gestHtml}</div>
+        <h4>Historial de Gestiones (${gestiones.length})</h4>
+        <div class="gestiones-timeline" style="margin-bottom:0.75rem;">${gestionesHtml}</div>
         <hr>
-        <p><strong><i class="fa-solid fa-folder-open"></i> Documentación (${docs.length}):</strong></p>
-        <div>${docsHtml}</div>
+        <h4>Documentación Adjunta (${docs.length})</h4>
+        <div class="attachments-list">${docsHtml}</div>
     `;
 
     document.getElementById("btn-historial-editar-sin").onclick = () => {
@@ -4879,16 +5228,13 @@ function verHistorialSiniestroModal(id) {
 function getFilteredSiniestrosList() {
     const term = normalizeSearchText(document.getElementById("search-siniestros")?.value || "");
     const compFilter = document.getElementById("filter-siniestro-compania")?.value || "TODAS";
-    const sortGestion = document.getElementById("sort-siniestros-gestion")?.value || "ANTIGUO_ASC";
-
+    const gestionSort = document.getElementById("sort-siniestros-gestion")?.value || "ANTIGUO_ASC";
     let list = DB.getSiniestros();
 
     if (currentSiniestroStatusFilter === "ACTIVOS") {
         list = list.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed));
-    } else if (currentSiniestroStatusFilter === "CERRADO_RESUELTO") {
-        list = list.filter(s => s.estado === "CERRADO_RESUELTO");
-    } else if (currentSiniestroStatusFilter === "CERRADO_RECHAZADO") {
-        list = list.filter(s => s.estado === "CERRADO_RECHAZADO");
+    } else if (currentSiniestroStatusFilter !== "TODOS") {
+        list = list.filter(s => s.estado === currentSiniestroStatusFilter);
     }
 
     if (compFilter !== "TODAS") {
@@ -4899,22 +5245,20 @@ function getFilteredSiniestrosList() {
         list = list.filter(s => {
             const tram = s.tramitador || {};
             const gestTxt = (s.gestiones || []).map(g => `${g.fechaHora} ${g.texto}`).join(" ");
-            const blob = normalizeSearchText([
-                s.numero, s.polizaNumero, s.clienteNombre, s.clienteDni,
-                s.compania, s.detalle, s.avisoTexto, tram.nombre, tram.telefono, tram.mail, gestTxt
-            ].join(" "));
-            return blob.includes(term);
+            const hay = [
+                s.numero, s.polizaNumero, s.clienteNombre, s.clienteDni, s.compania, s.detalle, s.avisoTexto,
+                tram.nombre, tram.telefono, tram.mail, gestTxt
+            ].map(normalizeSearchText).join(" ");
+            return hay.includes(term);
         });
     }
 
     if (currentSiniestroStatusFilter === "ACTIVOS") {
         list.sort((a, b) => {
-            const da = String(a.fecha || "9999-12-31");
-            const db = String(b.fecha || "9999-12-31");
-            return sortGestion === "NUEVO_DESC" ? db.localeCompare(da) : da.localeCompare(db);
+            const da = a.fecha || "";
+            const db = b.fecha || "";
+            return gestionSort === "NUEVO_DESC" ? db.localeCompare(da) : da.localeCompare(db);
         });
-    } else {
-        list.sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")));
     }
 
     return list;
@@ -4922,11 +5266,11 @@ function getFilteredSiniestrosList() {
 
 function renderSiniestros() {
     const allSiniestros = DB.getSiniestros();
-    const activosCount = allSiniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed)).length;
+    const openCount = allSiniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed)).length;
     const badge = document.getElementById("siniestros-open-badge");
     if (badge) {
-        if (activosCount > 0) {
-            badge.textContent = activosCount;
+        if (openCount > 0) {
+            badge.textContent = openCount;
             badge.classList.remove("hidden");
         } else {
             badge.classList.add("hidden");
@@ -4934,6 +5278,8 @@ function renderSiniestros() {
     }
 
     const tbody = document.getElementById("siniestros-tbody");
+    if (!tbody) return;
+
     const allFiltered = getFilteredSiniestrosList();
     const pageSize = getPageSizeValue("page-size-siniestros");
     const pagination = paginateItems(allFiltered, siniestrosCurrentPage, pageSize);
@@ -4942,88 +5288,99 @@ function renderSiniestros() {
 
     tbody.innerHTML = "";
     if (list.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2rem; color: #64748b;">No hay siniestros registrados con este filtro.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 2rem; color:#64748b;">No hay siniestros registrados con este filtro.</td></tr>`;
         renderPaginationBar("siniestros-pagination-bar", pagination, "setSiniestrosPage");
         return;
     }
 
     list.forEach(s => {
         const stInfo = SINIESTRO_ESTADOS[s.estado] || { label: s.estado, badge: "badge-info", closed: false };
-        const compBadge = getCompanyBadgeClass(s.compania);
+        const nDocs = Array.isArray(s.documentos) ? s.documentos.length : 0;
         const gestiones = Array.isArray(s.gestiones) ? s.gestiones : [];
-        const docs = Array.isArray(s.documentos) ? s.documentos : [];
         const tram = s.tramitador || {};
         const diasTranscurridos = getDaysElapsedFromDate(s.fecha);
 
-        const diasResaltadoHtml = (!stInfo.closed && diasTranscurridos !== null && diasTranscurridos > 7)
-            ? `<div class="siniestro-dias-resaltado"><i class="fa-solid fa-clock"></i> En gestión hace ${diasTranscurridos} día(s)</div>`
-            : "";
-
-        let flagHtml = "";
-        if (!stInfo.closed && s.avisoTexto && !s.avisoResuelto) {
-            flagHtml = `<div class="siniestro-flag siniestro-flag-active"><i class="fa-solid fa-bell"></i> Aviso: ${escapeHtml(s.avisoTexto)}${s.avisoFecha ? ` (${formatDate(s.avisoFecha)})` : ""}</div>`;
-        } else if (stInfo.closed) {
-            flagHtml = `<div class="siniestro-flag siniestro-flag-resolved"><i class="fa-solid fa-circle-check"></i> ${escapeHtml(stInfo.label)}</div>`;
+        let avisoHtml = "";
+        if (s.avisoTexto) {
+            if (!s.avisoResuelto) {
+                avisoHtml = `<div class="siniestro-flag siniestro-flag-active"><i class="fa-solid fa-bell"></i> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""}</div>`;
+            } else {
+                avisoHtml = `<div class="siniestro-flag siniestro-flag-resolved"><i class="fa-solid fa-check"></i> Aviso realizado: ${escapeHtml(s.avisoTexto)}</div>`;
+            }
         }
 
-        const isGestExpanded = expandedSiniestroGestionesIds.has(s.id);
-        const gestionesLinesHtml = isGestExpanded && gestiones.length > 0
-            ? gestiones.map(g => `
-                <div class="inline-gestion-line">
-                    <span class="inline-gestion-date">[${escapeHtml(g.fechaHora)}]</span>
-                    <span class="inline-gestion-desc">${escapeHtml(g.texto)}</span>
-                </div>
-            `).join("")
+        const tramHtml = (tram.nombre || tram.telefono || tram.mail)
+            ? `<div class="tramitador-inline-box"><i class="fa-solid fa-user-headset"></i> <strong>${escapeHtml(tram.nombre || "Tramitador")}</strong>${tram.telefono ? ` • ${escapeHtml(tram.telefono)}` : ""}${tram.mail ? ` • ${escapeHtml(tram.mail)}` : ""}</div>`
             : "";
 
-        const gestionesCompactHtml = `
-            <div class="inline-gestiones-box">
-                <div class="inline-gestiones-header">
-                    <span><i class="fa-solid fa-timeline"></i> Gestiones (${gestiones.length})</span>
-                    ${gestiones.length > 0
-                        ? `<button type="button" class="inline-link-toggle" onclick="toggleSiniestroGestionesInline('${s.id}')">${isGestExpanded ? "Ocultar" : "Ver todas"}</button>`
-                        : `<span class="muted-text" style="font-weight:400;">Sin gestiones</span>`}
+        let gestionesInlineHtml = "";
+        if (gestiones.length > 0) {
+            const isOpen = expandedSiniestroGestionesIds.has(s.id);
+            const itemsHtml = isOpen
+                ? gestiones.map(g => `
+                    <div class="inline-gestion-line">
+                        <span class="inline-gestion-date">[${escapeHtml(g.fechaHora)}]</span>
+                        <span class="inline-gestion-desc">${escapeHtml(g.texto)}</span>
+                    </div>
+                `).join("")
+                : "";
+
+            gestionesInlineHtml = `
+                <div class="inline-gestiones-box">
+                    <div class="inline-gestiones-header">
+                        <span><i class="fa-solid fa-timeline"></i> Gestiones (${gestiones.length})</span>
+                        <button type="button" class="inline-link-toggle" onclick="toggleInlineSiniestroGestiones('${s.id}')">
+                            ${isOpen ? "Ocultar" : "Ver gestiones"}
+                        </button>
+                    </div>
+                    ${itemsHtml}
                 </div>
-                ${gestionesLinesHtml}
-            </div>
-        `;
+            `;
+        }
 
-        const docsBadgeHtml = docs.length > 0
-            ? `<div class="muted-text" style="font-size:0.72rem; margin-top:0.25rem;"><i class="fa-solid fa-paperclip"></i> Doc: <strong>${docs.length}</strong> archivo(s)</div>`
-            : "";
-
-        const tramitadorColHtml = (tram.nombre || tram.telefono || tram.mail)
-            ? `<div class="tramitador-inline-box"><i class="fa-solid fa-user-headset"></i> <strong>Tramitador:</strong> ${escapeHtml(tram.nombre || "-")}${tram.telefono ? ` • ${escapeHtml(tram.telefono)}` : ""}${tram.mail ? ` • ${escapeHtml(tram.mail)}` : ""}</div>`
-            : `<div class="muted-text" style="font-size:0.72rem; margin-top:0.25rem;"><i class="fa-solid fa-user-headset"></i> Tramitador: Sin asignar</div>`;
+        let relatoHtml = "";
+        if (s.detalle) {
+            const relatoOpen = expandedSiniestroRelatoIds.has(s.id);
+            relatoHtml = `
+                <div class="relato-siniestro-wrap">
+                    <button type="button" class="btn-outline-dark btn-xs" onclick="toggleRelatoSiniestro('${s.id}')">
+                        <i class="fa-solid fa-file-lines"></i> ${relatoOpen ? "Ocultar relato" : "Ver relato de siniestro"}
+                    </button>
+                    ${relatoOpen ? `<div class="relato-siniestro-box">${escapeHtml(s.detalle)}</div>` : ""}
+                </div>
+            `;
+        } else {
+            relatoHtml = `<div class="muted-text" style="margin-top:0.3rem;">Sin relato del siniestro</div>`;
+        }
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
             <td><strong>#${escapeHtml(s.numero)}</strong></td>
             <td>
                 <div>${formatDate(s.fecha)}</div>
-                ${diasResaltadoHtml}
+                ${diasTranscurridos !== null ? `<div class="siniestro-dias-resaltado"><i class="fa-regular fa-hourglass-half"></i> ${diasTranscurridos} día(s)</div>` : ""}
             </td>
             <td>
-                <div><strong>${escapeHtml(s.clienteNombre)}</strong></div>
-                ${s.clienteDni ? `<div class="muted-text">DNI/CUIT: ${escapeHtml(s.clienteDni)}</div>` : ""}
+                <strong>${escapeHtml(s.clienteNombre)}</strong>
+                <div class="muted-text">DNI/CUIT: ${escapeHtml(s.clienteDni || "-")}</div>
             </td>
             <td>
-                <div><span class="badge ${compBadge}">${escapeHtml(s.compania)}</span></div>
-                <div style="margin-top:0.25rem;">Póliza <strong>#${escapeHtml(s.polizaNumero)}</strong></div>
-                ${tramitadorColHtml}
+                <span class="badge ${getCompanyBadgeClass(s.compania)}">${escapeHtml(s.compania)}</span>
+                <div class="muted-text" style="margin-top:0.2rem;">Póliza #${escapeHtml(s.polizaNumero)}</div>
+                ${tramHtml}
             </td>
-            <td style="min-width:250px; max-width:360px;">
-                ${s.detalle ? `<div style="font-size:0.79rem;">${escapeHtml(s.detalle)}</div>` : ""}
-                ${gestionesCompactHtml}
-                ${docsBadgeHtml}
-                ${flagHtml}
+            <td style="max-width:340px;">
+                ${gestionesInlineHtml || `<span class="muted-text">Sin gestiones cargadas</span>`}
+                ${relatoHtml}
+                <div class="muted-text" style="margin-top:0.2rem;"><i class="fa-regular fa-folder-open"></i> ${nDocs} documento(s) adjunto(s)</div>
+                ${avisoHtml}
             </td>
             <td><span class="badge ${stInfo.badge}">${escapeHtml(stInfo.label)}</span></td>
             <td>
                 <div class="actions-cell">
-                    <button class="btn-primary btn-xs" onclick="verHistorialSiniestroModal('${s.id}')" title="Ver historial completo, gestiones y documentos"><i class="fa-solid fa-eye"></i></button>
-                    <button class="btn-outline-dark btn-xs" onclick="openSiniestroModal('${s.id}')" title="Editar / agregar gestión"><i class="fa-solid fa-pen"></i></button>
-                    <button class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarSiniestro('${s.id}')" title="Eliminar"><i class="fa-solid fa-trash"></i></button>
+                    <button class="btn-primary btn-xs" onclick="verHistorialSiniestro('${s.id}')" title="Ver historial completo del siniestro"><i class="fa-solid fa-eye"></i></button>
+                    <button class="btn-outline-dark btn-xs" onclick="openSiniestroModal('${s.id}')" title="Editar siniestro"><i class="fa-solid fa-pen"></i></button>
+                    <button class="btn-danger btn-xs" onclick="eliminarSiniestro('${s.id}')" title="Eliminar siniestro"><i class="fa-solid fa-trash"></i></button>
                 </div>
             </td>
         `;
@@ -5034,9 +5391,10 @@ function renderSiniestros() {
 }
 
 function eliminarSiniestro(id) {
-    if (!confirm("¿Seguro que desea eliminar este registro de siniestro?")) return;
+    if (!confirm("¿Seguro que desea eliminar este siniestro?")) return;
     DB.deleteSiniestro(id);
     expandedSiniestroGestionesIds.delete(id);
+    expandedSiniestroRelatoIds.delete(id);
     renderSiniestros();
     syncSystemNotifications();
     renderInicioClosableNotices();
@@ -5046,44 +5404,40 @@ function eliminarSiniestro(id) {
 // 7B. INICIO: RECORDATORIOS Y PEDIDOS A COMPAÑÍAS
 // ==========================================
 function renderHomeNotes() {
-    const recList = document.getElementById("home-recordatorios-list");
-    const pedList = document.getElementById("home-pedidos-list");
-    if (!recList || !pedList) return;
+    const recListEl = document.getElementById("home-recordatorios-list");
+    const pedListEl = document.getElementById("home-pedidos-list");
+    if (!recListEl || !pedListEl) return;
 
     const notes = DB.getHomeNotes();
 
     if (notes.recordatorios.length === 0) {
-        recList.innerHTML = `<p class="muted-text">No hay recordatorios cargados.</p>`;
+        recListEl.innerHTML = `<p class="muted-text">No hay recordatorios cargados todavía.</p>`;
     } else {
-        recList.innerHTML = notes.recordatorios.map(r => `
+        recListEl.innerHTML = notes.recordatorios.map(r => `
             <div class="home-note-row ${r.hecho ? "done" : ""}">
                 <label class="checkbox-label" style="margin:0; flex:1;">
                     <input type="checkbox" ${r.hecho ? "checked" : ""} onchange="toggleRecordatorioHome('${r.id}')">
                     <span>${escapeHtml(r.texto)}</span>
                 </label>
-                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarRecordatorioHome('${r.id}')" title="Eliminar">
-                    <i class="fa-solid fa-trash"></i>
-                </button>
+                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarRecordatorioHome('${r.id}')" title="Eliminar">×</button>
             </div>
         `).join("");
     }
 
     if (notes.pedidosCompanias.length === 0) {
-        pedList.innerHTML = `<p class="muted-text">No hay pedidos realizados a compañías registrados.</p>`;
+        pedListEl.innerHTML = `<p class="muted-text">No hay pedidos a compañías registrados todavía.</p>`;
     } else {
-        pedList.innerHTML = notes.pedidosCompanias.map(p => `
-            <div class="home-note-row ${p.hecho ? "done" : ""}">
+        pedListEl.innerHTML = notes.pedidosCompanias.map(p => `
+            <div class="home-note-row ${p.resuelto ? "done" : ""}">
                 <label class="checkbox-label" style="margin:0; flex:1;">
-                    <input type="checkbox" ${p.hecho ? "checked" : ""} onchange="togglePedidoCompaniaHome('${p.id}')">
+                    <input type="checkbox" ${p.resuelto ? "checked" : ""} onchange="togglePedidoCompaniaHome('${p.id}')">
                     <span>
                         ${p.compania ? `<span class="badge badge-info">${escapeHtml(p.compania)}</span> ` : ""}
                         ${escapeHtml(p.texto)}
-                        ${p.fecha ? `<small class="muted-text">(${escapeHtml(p.fecha)})</small>` : ""}
+                        ${p.fecha ? `<small class="muted-text"> (${formatDate(p.fecha)})</small>` : ""}
                     </span>
                 </label>
-                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarPedidoCompaniaHome('${p.id}')" title="Eliminar">
-                    <i class="fa-solid fa-trash"></i>
-                </button>
+                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarPedidoCompaniaHome('${p.id}')" title="Eliminar">×</button>
             </div>
         `).join("");
     }
@@ -5127,8 +5481,8 @@ function agregarPedidoCompaniaHome() {
         id: nextUid("PED"),
         compania,
         texto,
-        fecha: formatDate(getTodayIsoLocal()),
-        hecho: false
+        fecha: getTodayIsoLocal(),
+        resuelto: false
     });
     DB.saveHomeNotes(notes);
     if (compInp) compInp.value = "";
@@ -5138,7 +5492,7 @@ function agregarPedidoCompaniaHome() {
 
 function togglePedidoCompaniaHome(id) {
     const notes = DB.getHomeNotes();
-    notes.pedidosCompanias = notes.pedidosCompanias.map(p => p.id === id ? { ...p, hecho: !p.hecho } : p);
+    notes.pedidosCompanias = notes.pedidosCompanias.map(p => p.id === id ? { ...p, resuelto: !p.resuelto } : p);
     DB.saveHomeNotes(notes);
     renderHomeNotes();
 }
@@ -5157,30 +5511,30 @@ function getPasProfile() {
     return DB.getPasProfile();
 }
 
-function copyTextValue(text, btnEl) {
+function copyTextValue(text, btnEl = null) {
     const val = String(text || "").trim();
-    if (!val || val === "-") {
-        alert("No hay dato cargado para copiar.");
+    if (!val) {
+        alert("No hay ningún dato cargado para copiar.");
         return;
     }
 
-    const onCopied = () => {
+    const showCopiedFeedback = () => {
         if (!btnEl) return;
-        const prevHtml = btnEl.innerHTML;
+        const orig = btnEl.innerHTML;
         btnEl.innerHTML = `<i class="fa-solid fa-check"></i> Copiado`;
         setTimeout(() => {
-            btnEl.innerHTML = prevHtml;
+            btnEl.innerHTML = orig;
         }, 1400);
     };
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(val).then(onCopied).catch(() => {
+        navigator.clipboard.writeText(val).then(showCopiedFeedback).catch(() => {
             fallbackCopyText(val);
-            onCopied();
+            showCopiedFeedback();
         });
     } else {
         fallbackCopyText(val);
-        onCopied();
+        showCopiedFeedback();
     }
 }
 
@@ -5193,96 +5547,67 @@ function fallbackCopyText(text) {
     document.body.removeChild(ta);
 }
 
-function toggleInlineProfileField(fieldKey, showEdit) {
-    const viewRow = document.getElementById(`row-pas-${fieldKey}`);
-    const editRow = document.getElementById(`edit-row-pas-${fieldKey}`);
-    const inlineInp = document.getElementById(`inline-input-${fieldKey}`);
+function toggleInlineProfileField(field, showEdit) {
+    const viewRow = document.getElementById(`row-pas-${field}`);
+    const editRow = document.getElementById(`edit-row-pas-${field}`);
+    const inputEl = document.getElementById(`inline-input-${field}`);
     if (!viewRow || !editRow) return;
 
-    const prof = DB.getPasProfile();
     if (showEdit) {
-        if (inlineInp) {
-            inlineInp.value = fieldKey === "matricula" ? (prof.matricula || "") : (prof.mail || "");
+        const profile = DB.getPasProfile();
+        if (inputEl) {
+            inputEl.value = field === "matricula" ? (profile.matricula || "") : (profile.mail || "");
         }
         viewRow.classList.add("hidden");
         editRow.classList.remove("hidden");
-        if (inlineInp) inlineInp.focus();
+        if (inputEl) inputEl.focus();
     } else {
         editRow.classList.add("hidden");
         viewRow.classList.remove("hidden");
     }
 }
 
-function saveInlineProfileField(fieldKey) {
-    const inlineInp = document.getElementById(`inline-input-${fieldKey}`);
-    if (!inlineInp) return;
-    const val = inlineInp.value.trim();
-
-    const prof = DB.getPasProfile();
-    if (fieldKey === "matricula") {
-        prof.matricula = val;
-    } else if (fieldKey === "mail") {
-        prof.mail = val;
+function saveInlineProfileField(field) {
+    const inputEl = document.getElementById(`inline-input-${field}`);
+    if (!inputEl) return;
+    const profile = DB.getPasProfile();
+    if (field === "matricula") {
+        profile.matricula = inputEl.value.trim();
+    } else if (field === "mail") {
+        profile.mail = inputEl.value.trim();
     }
-    DB.savePasProfile(prof);
-    toggleInlineProfileField(fieldKey, false);
+    DB.savePasProfile(profile);
+    toggleInlineProfileField(field, false);
     renderPerfilView();
 }
 
 function renderPerfilView() {
-    const prof = DB.getPasProfile();
-
+    const profile = DB.getPasProfile();
     const dispMat = document.getElementById("display-pas-matricula");
     const dispMail = document.getElementById("display-pas-mail");
-    if (dispMat) dispMat.textContent = prof.matricula || "Sin cargar";
-    if (dispMail) dispMail.textContent = prof.mail || "Sin cargar";
+    if (dispMat) dispMat.textContent = profile.matricula || "Sin matrícula cargada";
+    if (dispMail) dispMail.textContent = profile.mail || "Sin mail profesional cargado";
 
-    draftCbusPerfil = (prof.cbus && prof.cbus.length > 0 ? prof.cbus : [{ id: nextUid("CBU"), banco: "", cbu: "" }]).map(c => ({ ...c }));
-    renderDraftCbusPerfil();
-
-    const carpList = document.getElementById("mi-carpeta-list");
-    if (carpList) {
-        if (!prof.carpeta || prof.carpeta.length === 0) {
-            carpList.innerHTML = `<p class="muted-text">Aún no subiste documentos a Mi carpeta.</p>`;
-        } else {
-            carpList.innerHTML = prof.carpeta.map(item => `
-                <div class="material-item">
-                    <div>
-                        <strong><i class="fa-regular fa-file-lines"></i> ${escapeHtml(item.etiqueta || item.nombre)}</strong>
-                        <div class="muted-text" style="font-size:0.72rem;">${escapeHtml(item.nombre)} • Subido: ${formatDate(item.fecha)} ${item.tamano ? `• ${escapeHtml(item.tamano)}` : ""}</div>
-                    </div>
-                    <div class="actions-cell">
-                        ${item.dataUrl ? `
-                            <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(item.etiqueta || item.nombre)}', '${escapeAttr(item.dataUrl)}', '${escapeAttr(item.tipo || "")}', '${escapeAttr(item.nombre)}')">
-                                <i class="fa-solid fa-eye"></i> Ver
-                            </button>
-                            <a href="${item.dataUrl}" download="${escapeAttr(item.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">
-                                <i class="fa-solid fa-download"></i> Bajar
-                            </a>
-                        ` : `<span class="muted-text">Sin archivo</span>`}
-                        <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarArchivoMiCarpeta('${item.id}')">
-                            <i class="fa-solid fa-trash"></i>
-                        </button>
-                    </div>
-                </div>
-            `).join("");
-        }
+    if (!Array.isArray(draftCbusPerfil) || draftCbusPerfil.length === 0) {
+        draftCbusPerfil = profile.cbus.map(c => ({ ...c }));
     }
+    renderCbusPerfilList();
+    renderMiCarpetaList();
 }
 
-function renderDraftCbusPerfil() {
-    const box = document.getElementById("pas-cbu-list");
-    if (!box) return;
+function renderCbusPerfilList() {
+    const listEl = document.getElementById("pas-cbu-list");
+    if (!listEl) return;
 
-    box.innerHTML = draftCbusPerfil.map((item, idx) => `
+    listEl.innerHTML = draftCbusPerfil.map((item, idx) => `
         <div class="cbu-row-card">
-            <input type="text" placeholder="Banco / Alias (Ej: Macro Comisiones)" value="${escapeAttr(item.banco || "")}" oninput="updateDraftCbu(${idx}, 'banco', this.value)" style="max-width:190px;">
-            <input type="text" placeholder="CBU (22 dígitos)" value="${escapeAttr(item.cbu || "")}" oninput="updateDraftCbu(${idx}, 'cbu', this.value)" style="flex:1; min-width:210px;">
-            <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(draftCbusPerfil[${idx}]?.cbu || '', this)">
-                <i class="fa-regular fa-copy"></i> Copiar CBU
+            <input type="text" value="${escapeAttr(item.banco || "")}" placeholder="Banco / Alias (Ej: Banco Nación)" style="max-width:190px;" oninput="draftCbusPerfil[${idx}].banco = this.value">
+            <input type="text" value="${escapeAttr(item.cbu || "")}" placeholder="CBU (22 dígitos)" style="flex:1; min-width:210px;" oninput="draftCbusPerfil[${idx}].cbu = this.value">
+            <button type="button" class="btn-outline-dark btn-xs" onclick="copyTextValue(draftCbusPerfil[${idx}].cbu, this)" title="Copiar este CBU">
+                <i class="fa-regular fa-copy"></i> Copiar
             </button>
             ${draftCbusPerfil.length > 1 ? `
-                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarFilaCbuPerfil(${idx})" title="Quitar CBU">
+                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="quitarFilaCbuPerfil(${idx})" title="Quitar CBU">
                     <i class="fa-solid fa-trash"></i>
                 </button>
             ` : ""}
@@ -5292,150 +5617,141 @@ function renderDraftCbusPerfil() {
 
 function agregarFilaCbuPerfil() {
     draftCbusPerfil.push({ id: nextUid("CBU"), banco: "", cbu: "" });
-    renderDraftCbusPerfil();
+    renderCbusPerfilList();
 }
 
-function updateDraftCbu(idx, field, val) {
-    if (!draftCbusPerfil[idx]) return;
-    draftCbusPerfil[idx][field] = val;
-}
-
-function eliminarFilaCbuPerfil(idx) {
-    if (draftCbusPerfil.length <= 1) return;
+function quitarFilaCbuPerfil(idx) {
     draftCbusPerfil.splice(idx, 1);
-    renderDraftCbusPerfil();
+    if (draftCbusPerfil.length === 0) {
+        draftCbusPerfil.push({ id: nextUid("CBU"), banco: "", cbu: "" });
+    }
+    renderCbusPerfilList();
 }
 
 function guardarCbusPerfil() {
-    const prof = DB.getPasProfile();
-    prof.cbus = draftCbusPerfil.map(c => ({
-        id: c.id || nextUid("CBU"),
-        banco: String(c.banco || "").trim(),
-        cbu: String(c.cbu || "").trim()
-    }));
-    DB.savePasProfile(prof);
-    renderPerfilView();
+    const profile = DB.getPasProfile();
+    const cleaned = draftCbusPerfil
+        .map(c => ({
+            id: c.id || nextUid("CBU"),
+            banco: (c.banco || "").trim(),
+            cbu: (c.cbu || "").trim()
+        }))
+        .filter(c => c.banco || c.cbu);
+
+    profile.cbus = cleaned.length > 0 ? cleaned : [{ id: nextUid("CBU"), banco: "", cbu: "" }];
+    draftCbusPerfil = profile.cbus.map(c => ({ ...c }));
+    DB.savePasProfile(profile);
+    renderCbusPerfilList();
     alert("CBUs del perfil guardados.");
+}
+
+function renderMiCarpetaList() {
+    const listEl = document.getElementById("mi-carpeta-list");
+    if (!listEl) return;
+    const profile = DB.getPasProfile();
+    const docs = profile.carpeta || [];
+
+    if (docs.length === 0) {
+        listEl.innerHTML = `<p class="muted-text">No hay documentos guardados en Mi carpeta todavía.</p>`;
+        return;
+    }
+
+    listEl.innerHTML = docs.map(d => `
+        <div class="material-item">
+            <div>
+                <strong><i class="fa-regular fa-file-lines"></i> ${escapeHtml(d.etiqueta || d.nombre)}</strong>
+                <div class="muted-text" style="font-size:0.72rem;">Archivo: ${escapeHtml(d.nombre)} • Subido: ${formatDate(d.fecha)} ${d.tamano ? `• ${escapeHtml(d.tamano)}` : ""}</div>
+            </div>
+            <div class="actions-cell">
+                ${d.dataUrl ? `
+                    <button type="button" class="btn-outline-dark btn-xs" onclick="openFilePreview('${escapeAttr(d.etiqueta || d.nombre)}', '${escapeAttr(d.dataUrl)}', '${escapeAttr(d.tipo || "")}', '${escapeAttr(d.nombre)}')">
+                        <i class="fa-solid fa-eye"></i> Ver
+                    </button>
+                    <a href="${d.dataUrl}" download="${escapeAttr(d.nombre)}" class="btn-primary btn-xs" style="text-decoration:none;">
+                        <i class="fa-solid fa-download"></i> Bajar
+                    </a>
+                ` : `<span class="muted-text">Sin vista previa</span>`}
+                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarArchivoMiCarpeta('${d.id}')">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+            </div>
+        </div>
+    `).join("");
 }
 
 function subirArchivoMiCarpeta() {
     const etqInp = document.getElementById("mi-carpeta-etiqueta");
     const fileInp = document.getElementById("mi-carpeta-file");
     if (!fileInp || !fileInp.files.length) {
-        alert("Seleccioná un archivo (DNI, CIPAS, Matrícula, IIBB, etc.).");
+        alert("Seleccioná una imagen o PDF para subir a Mi carpeta.");
         return;
     }
 
     const file = fileInp.files[0];
-    const etiqueta = (etqInp && etqInp.value.trim()) || file.name;
+    const etiqueta = etqInp ? etqInp.value.trim() : "";
     const maxBytes = 2.5 * 1024 * 1024;
     const todayStr = getTodayIsoLocal();
     const sizeLabel = file.size < 1024 * 1024
         ? `${Math.max(1, Math.round(file.size / 1024))} KB`
         : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
 
-    const prof = DB.getPasProfile();
+    const profile = DB.getPasProfile();
+
+    const finishSave = (dataUrl) => {
+        profile.carpeta.unshift({
+            id: nextUid("CARP"),
+            etiqueta: etiqueta || file.name,
+            nombre: file.name,
+            tipo: file.type || "archivo",
+            tamano: sizeLabel,
+            fecha: todayStr,
+            dataUrl
+        });
+        DB.savePasProfile(profile);
+        if (etqInp) etqInp.value = "";
+        fileInp.value = "";
+        renderMiCarpetaList();
+    };
 
     if (file.size <= maxBytes) {
         const reader = new FileReader();
         reader.onload = function (evt) {
-            prof.carpeta.unshift({
-                id: nextUid("CARP"),
-                etiqueta,
-                nombre: file.name,
-                tipo: file.type || "archivo",
-                tamano: sizeLabel,
-                fecha: todayStr,
-                dataUrl: evt.target.result
-            });
-            DB.savePasProfile(prof);
-            if (etqInp) etqInp.value = "";
-            fileInp.value = "";
-            renderPerfilView();
+            finishSave(evt.target.result);
         };
         reader.readAsDataURL(file);
     } else {
-        prof.carpeta.unshift({
-            id: nextUid("CARP"),
-            etiqueta,
-            nombre: file.name,
-            tipo: file.type || "archivo",
-            tamano: `${sizeLabel} (sin vista previa)`,
-            fecha: todayStr,
-            dataUrl: ""
-        });
-        DB.savePasProfile(prof);
-        if (etqInp) etqInp.value = "";
-        fileInp.value = "";
-        alert("El archivo supera 2.5 MB; se guardó su referencia.");
-        renderPerfilView();
+        finishSave("");
+        alert("El archivo supera 2.5 MB; se guardó la referencia en Mi carpeta.");
     }
 }
 
 function eliminarArchivoMiCarpeta(id) {
-    const prof = DB.getPasProfile();
-    prof.carpeta = (prof.carpeta || []).filter(item => item.id !== id);
-    DB.savePasProfile(prof);
-    renderPerfilView();
+    const profile = DB.getPasProfile();
+    profile.carpeta = (profile.carpeta || []).filter(d => d.id !== id);
+    DB.savePasProfile(profile);
+    renderMiCarpetaList();
 }
 
 // ==========================================
-// 8. ASISTENTE VIRTUAL POLI (CONVERSACIONAL + ARRASTRABLE)
+// 8. ASISTENTE VIRTUAL POLI (MEMORIA CONVERSACIONAL + BÚSQUEDA INTELIGENTE)
 // ==========================================
 let poliInitialized = false;
 let poliConversationHistory = [];
-let poliWasDragged = false;
-let poliCustomOffset = { x: 0, y: 0 };
+let poliLastContext = {
+    topic: null,
+    clienteId: null,
+    compania: null,
+    siniestroId: null
+};
 
-function initPoliGreeting() {
-    const box = document.getElementById("poli-chat-messages");
-    if (!box) return;
-    if (!poliInitialized) {
-        box.innerHTML = "";
-        appendPoliMessage(
-            "bot",
-            "¡Hola! Soy <strong>Poli</strong> 👋. Podés pedirme datos de asegurados, pólizas, vencimientos, cobranzas en efectivo, siniestros, comisiones, agenda o compañías, y seguir preguntándome sobre el mismo tema."
-        );
-        poliInitialized = true;
-    }
-}
-
-function handlePoliFabClick() {
-    if (poliWasDragged) {
-        poliWasDragged = false;
-        return;
-    }
-    togglePoliChat();
-}
-
-function togglePoliChat() {
-    const win = document.getElementById("poli-chat-window");
-    if (!win) return;
-    const isOpening = win.classList.contains("hidden");
-    win.classList.toggle("hidden");
-    if (isOpening) {
-        initPoliGreeting();
-        const inp = document.getElementById("poli-input");
-        if (inp) inp.focus();
-    }
-}
-
-function clearPoliChat() {
-    poliConversationHistory = [];
-    poliInitialized = false;
-    initPoliGreeting();
-}
-
-function applyPoliTransform() {
-    const widget = document.getElementById("poli-widget");
-    if (!widget) return;
-    widget.style.transform = `translate(${poliCustomOffset.x}px, ${poliCustomOffset.y}px)`;
-}
-
-function resetPoliPosition() {
-    poliCustomOffset = { x: 0, y: 0 };
-    applyPoliTransform();
-}
+let poliDragState = {
+    isDragging: false,
+    movedDuringDrag: false,
+    startX: 0,
+    startY: 0,
+    origLeft: 20,
+    origTop: null
+};
 
 function initPoliDraggable() {
     const widget = document.getElementById("poli-widget");
@@ -5443,55 +5759,122 @@ function initPoliDraggable() {
     const header = document.getElementById("poli-drag-handle");
     if (!widget) return;
 
-    let dragging = false;
-    let startX = 0;
-    let startY = 0;
-    let baseX = 0;
-    let baseY = 0;
-
     const startDrag = (clientX, clientY) => {
-        dragging = true;
-        poliWasDragged = false;
-        startX = clientX;
-        startY = clientY;
-        baseX = poliCustomOffset.x;
-        baseY = poliCustomOffset.y;
+        const rect = widget.getBoundingClientRect();
+        poliDragState.isDragging = true;
+        poliDragState.movedDuringDrag = false;
+        poliDragState.startX = clientX;
+        poliDragState.startY = clientY;
+        poliDragState.origLeft = rect.left;
+        poliDragState.origTop = rect.top;
+        widget.style.left = `${rect.left}px`;
+        widget.style.top = `${rect.top}px`;
+        widget.style.right = "auto";
+        widget.style.bottom = "auto";
     };
 
     const moveDrag = (clientX, clientY) => {
-        if (!dragging) return;
-        const dx = clientX - startX;
-        const dy = clientY - startY;
+        if (!poliDragState.isDragging) return;
+        const dx = clientX - poliDragState.startX;
+        const dy = clientY - poliDragState.startY;
         if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
-            poliWasDragged = true;
+            poliDragState.movedDuringDrag = true;
         }
-        const maxX = Math.max(120, window.innerWidth - 90);
-        const maxY = Math.max(120, window.innerHeight - 90);
-        poliCustomOffset.x = Math.max(-20, Math.min(maxX, baseX + dx));
-        poliCustomOffset.y = Math.max(-maxY, Math.min(40, baseY + dy));
-        applyPoliTransform();
+        if (!poliDragState.movedDuringDrag) return;
+
+        const rect = widget.getBoundingClientRect();
+        const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+        const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+        const nextLeft = Math.min(maxLeft, Math.max(8, poliDragState.origLeft + dx));
+        const nextTop = Math.min(maxTop, Math.max(8, poliDragState.origTop + dy));
+
+        widget.style.left = `${nextLeft}px`;
+        widget.style.top = `${nextTop}px`;
     };
 
     const endDrag = () => {
-        dragging = false;
+        poliDragState.isDragging = false;
+        setTimeout(() => {
+            poliDragState.movedDuringDrag = false;
+        }, 40);
     };
 
-    const attachHandle = (el) => {
-        if (!el) return;
-        el.addEventListener("pointerdown", (e) => {
-            if (e.target.closest("button")) return;
+    if (fab) {
+        fab.addEventListener("mousedown", (e) => {
+            if (e.button !== 0) return;
             startDrag(e.clientX, e.clientY);
         });
-    };
+        fab.addEventListener("touchstart", (e) => {
+            if (e.touches.length === 1) {
+                startDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+    }
 
-    attachHandle(fab);
-    attachHandle(header);
+    if (header) {
+        header.addEventListener("mousedown", (e) => {
+            if (e.button !== 0 || e.target.closest("button")) return;
+            startDrag(e.clientX, e.clientY);
+        });
+        header.addEventListener("touchstart", (e) => {
+            if (e.touches.length === 1 && !e.target.closest("button")) {
+                startDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+    }
 
-    window.addEventListener("pointermove", (e) => moveDrag(e.clientX, e.clientY));
-    window.addEventListener("pointerup", endDrag);
+    document.addEventListener("mousemove", (e) => moveDrag(e.clientX, e.clientY));
+    document.addEventListener("touchmove", (e) => {
+        if (poliDragState.isDragging && e.touches.length === 1) {
+            moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true });
+
+    document.addEventListener("mouseup", endDrag);
+    document.addEventListener("touchend", endDrag);
 }
 
-function appendPoliMessage(sender, htmlText) {
+function resetPoliPosition() {
+    const widget = document.getElementById("poli-widget");
+    if (!widget) return;
+    widget.style.top = "auto";
+    widget.style.right = "auto";
+    widget.style.left = "20px";
+    widget.style.bottom = "20px";
+}
+
+function handlePoliFabClick() {
+    if (poliDragState.movedDuringDrag) return;
+    togglePoliChat();
+}
+
+function initPoliGreeting() {
+    if (poliInitialized) return;
+    poliInitialized = true;
+    appendPoliMessage(
+        "¡Hola! Soy <strong>Poli</strong>. Puedo buscar asegurados, patentes, pólizas, compañías, siniestros o agenda, y seguir el hilo de lo que estemos hablando.",
+        "bot"
+    );
+}
+
+function togglePoliChat() {
+    const win = document.getElementById("poli-chat-window");
+    if (!win) return;
+    win.classList.toggle("hidden");
+    if (!win.classList.contains("hidden")) {
+        document.getElementById("poli-input")?.focus();
+    }
+}
+
+function clearPoliChat() {
+    poliConversationHistory = [];
+    poliLastContext = { topic: null, clienteId: null, compania: null, siniestroId: null };
+    const box = document.getElementById("poli-chat-messages");
+    if (box) box.innerHTML = "";
+    appendPoliMessage("Chat limpiado. ¿Qué querés consultar ahora?", "bot");
+}
+
+function appendPoliMessage(htmlText, sender = "bot") {
     const box = document.getElementById("poli-chat-messages");
     if (!box) return;
     const div = document.createElement("div");
@@ -5501,22 +5884,20 @@ function appendPoliMessage(sender, htmlText) {
     box.scrollTop = box.scrollHeight;
 }
 
-function sendPoliQuick(topic) {
+function sendPoliQuick(cmd) {
     const win = document.getElementById("poli-chat-window");
-    if (win && win.classList.contains("hidden")) {
-        win.classList.remove("hidden");
-        initPoliGreeting();
-    }
+    if (win && win.classList.contains("hidden")) win.classList.remove("hidden");
     const labels = {
-        resumen: "Dame un resumen general de la cartera",
-        siniestros: "¿Qué siniestros activos tenemos?",
-        vencimientos: "¿Qué pólizas están próximas a vencer?"
+        resumen: "Resumen general",
+        siniestros: "Siniestros activos",
+        vencimientos: "Pólizas por vencer"
     };
-    const text = labels[topic] || topic;
-    appendPoliMessage("user", escapeHtml(text));
-    const reply = buildPoliReply(text);
-    poliConversationHistory.push({ q: text, a: reply });
-    appendPoliMessage("bot", reply);
+    const userLabel = labels[cmd] || cmd;
+    appendPoliMessage(escapeHtml(userLabel), "user");
+    poliConversationHistory.push({ role: "user", text: userLabel });
+    const reply = buildPoliResponse(cmd);
+    poliConversationHistory.push({ role: "bot", text: reply });
+    appendPoliMessage(reply, "bot");
 }
 
 function handlePoliSubmit(e) {
@@ -5525,180 +5906,262 @@ function handlePoliSubmit(e) {
     if (!inp) return;
     const text = inp.value.trim();
     if (!text) return;
-
-    appendPoliMessage("user", escapeHtml(text));
+    appendPoliMessage(escapeHtml(text), "user");
+    poliConversationHistory.push({ role: "user", text });
     inp.value = "";
-    const reply = buildPoliReply(text);
-    poliConversationHistory.push({ q: text, a: reply });
-    appendPoliMessage("bot", reply);
+    const reply = buildPoliResponse(text);
+    poliConversationHistory.push({ role: "bot", text: reply });
+    appendPoliMessage(reply, "bot");
 }
 
-function buildPoliReply(rawText) {
-    const norm = normalizeSearchText(rawText);
-    const tokens = tokenizeSearch(rawText);
+function findMatchingClientesPoli(rawText, tokens) {
+    const qNorm = normalizeSearchText(rawText);
     const clientes = DB.getClientes();
+    return clientes.filter(c => {
+        const nameNorm = normalizeSearchText(c.nombre);
+        const dniNorm = normalizeSearchText(c.dni);
+        if (dniNorm && qNorm.includes(dniNorm)) return true;
+        if (nameNorm.length >= 3 && qNorm.includes(nameNorm)) return true;
+        const nameParts = nameNorm.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(p => p.length >= 3);
+        if (nameParts.length > 0 && nameParts.every(part => tokens.includes(part) || qNorm.includes(part))) {
+            return true;
+        }
+        return false;
+    });
+}
+
+function findMatchingCompaniaPoli(rawText, tokens) {
+    const qNorm = normalizeSearchText(rawText);
+    const comps = DB.getCompanias();
+    return comps.find(comp => {
+        const cNorm = normalizeSearchText(comp);
+        if (qNorm.includes(cNorm)) return true;
+        const cTokens = cNorm.split(/\s+/).filter(t => t.length >= 3);
+        return cTokens.length > 0 && cTokens.some(t => tokens.includes(t));
+    }) || null;
+}
+
+function formatClienteFichaPoli(c, polizas) {
+    const cliPolizas = polizas.filter(p => p.clienteId === c.id);
+    const vigentes = cliPolizas.filter(p => getPolizaVigenciaStatus(p) === "VIGENTE");
+    const tagsStr = (c.etiquetas && c.etiquetas.length > 0) ? `<br>Etiquetas: <strong>${escapeHtml(c.etiquetas.join(", "))}</strong>` : "";
+    const polStr = cliPolizas.length > 0
+        ? cliPolizas.map(p => `#${escapeHtml(p.numero)} (${escapeHtml(p.compania)}, ${getPolizaVigenciaStatus(p)}, vto ${formatDate(p.finVigencia)})`).join(" • ")
+        : "Sin pólizas cargadas";
+    return `
+        <strong>${escapeHtml(c.nombre)}</strong> (DNI/CUIT: ${escapeHtml(c.dni || "-")})<br>
+        Tel: ${escapeHtml(c.telefono || "-")} • Mail: ${escapeHtml(c.mail || "-")}<br>
+        Domicilio: ${escapeHtml(c.domicilio || "-")}${tagsStr}<br>
+        Vigentes: <strong>${vigentes.length}</strong> • Pólizas: ${polStr}
+    `;
+}
+
+function buildPoliResponse(rawText) {
+    const q = normalizeSearchText(rawText);
+    const tokens = tokenizeSearch(rawText);
     const polizas = DB.getPolizas();
+    const clientes = DB.getClientes();
     const siniestros = DB.getSiniestros();
     const companias = DB.getCompanias();
     const agendaHoy = getAgendaEventosForDate(getTodayIsoLocal());
 
-    const lastTurn = poliConversationHistory.length > 0 ? poliConversationHistory[poliConversationHistory.length - 1] : null;
-    const isFollowUp = /^(y |y de |y el |y la |y los |y las |y su |y sus |de ese |de esa |de eso |tambien |también |mas detalle|más detalle|que patente|qué patente|que vencimiento|qué vencimiento|que telefono|qué teléfono|que mail|qué correo|que siniestro|qué siniestro)/i.test(norm);
+    const isFollowUp = /^(y |y\s|sus |su |el |la |los |las |ese |esa |eso |de ese|de esa|que polizas|qué pólizas|telefono|teléfono|mail|correo|domicilio|patente|siniestro|siniestros|cuanto|cuánto|cuit|0800|cbu)/.test(q) || tokens.length <= 2;
 
-    let effectiveQuery = norm;
-    let effectiveTokens = [...tokens];
-    if (isFollowUp && lastTurn && lastTurn.q) {
-        const prevTokens = tokenizeSearch(lastTurn.q);
-        effectiveTokens = Array.from(new Set([...prevTokens, ...tokens]));
-        effectiveQuery = `${lastTurn.q} ${norm}`;
+    const matchedClientes = findMatchingClientesPoli(rawText, tokens);
+    const matchedCompania = findMatchingCompaniaPoli(rawText, tokens);
+
+    if (matchedClientes.length > 0) {
+        const targetCliente = matchedClientes[0];
+        poliLastContext = {
+            topic: "cliente",
+            clienteId: targetCliente.id,
+            compania: matchedCompania || poliLastContext.compania,
+            siniestroId: null
+        };
+        if (matchedClientes.length > 1) {
+            return `Encontré ${matchedClientes.length} asegurados:<br>` +
+                matchedClientes.slice(0, 4).map(c => `• ${formatClienteFichaPoli(c, polizas)}`).join("<br><br>");
+        }
+        return formatClienteFichaPoli(targetCliente, polizas);
     }
 
-    if (norm.includes("resumen") || (norm.includes("cuantas") && norm.includes("poliza")) || norm.includes("estado general")) {
+    if (matchedCompania && !q.includes("siniestro") && !q.includes("vencer")) {
+        const meta = DB.getCompaniasMetaMap()[matchedCompania] || defaultCompanyMeta(matchedCompania);
+        const stats = getCompaniaStats(matchedCompania);
+        poliLastContext = {
+            topic: "compania",
+            clienteId: null,
+            compania: matchedCompania,
+            siniestroId: null
+        };
+        return `
+            <strong>${escapeHtml(matchedCompania)}</strong><br>
+            CUIT: <strong>${escapeHtml(meta.cuit || "Sin cargar")}</strong> • CBU: <strong>${escapeHtml(meta.cbuTransferencia || "Sin cargar")}</strong><br>
+            Vigentes: <strong>${stats.vigentes}</strong> • Anuladas (30d): <strong>${stats.anuladasUltimos30}</strong><br>
+            0800: At. ${escapeHtml(meta.telAtencion || "-")} / Sin. ${escapeHtml(meta.telSiniestros || "-")} / Grúa ${escapeHtml(meta.telGrua || "-")}
+        `;
+    }
+
+    if (isFollowUp && poliLastContext.clienteId) {
+        const ctxCliente = clientes.find(c => c.id === poliLastContext.clienteId);
+        if (ctxCliente) {
+            const ctxPolizas = polizas.filter(p => p.clienteId === ctxCliente.id);
+            if (q.includes("siniestro")) {
+                const ctxSin = siniestros.filter(s => s.clienteId === ctxCliente.id);
+                if (ctxSin.length === 0) return `<strong>${escapeHtml(ctxCliente.nombre)}</strong> no tiene siniestros registrados.`;
+                return `Siniestros de <strong>${escapeHtml(ctxCliente.nombre)}</strong>:<br>` +
+                    ctxSin.map(s => `• Sin. #${escapeHtml(s.numero)} (${formatDate(s.fecha)}) — ${escapeHtml(SINIESTRO_ESTADOS[s.estado]?.label || s.estado)}`).join("<br>");
+            }
+            if (q.includes("patente") || q.includes("auto") || q.includes("vehiculo") || q.includes("vehículo")) {
+                const autos = ctxPolizas.filter(p => p.bien && (p.bien.patente || p.bien.marca));
+                if (autos.length === 0) return `No encontré datos de vehículos en las pólizas de <strong>${escapeHtml(ctxCliente.nombre)}</strong>.`;
+                return `Vehículos de <strong>${escapeHtml(ctxCliente.nombre)}</strong>:<br>` +
+                    autos.map(p => `• Póliza #${escapeHtml(p.numero)}: ${escapeHtml(p.bien.marca || "")} ${escapeHtml(p.bien.modelo || "")} — Patente <strong>${escapeHtml(p.bien.patente || "-")}</strong>`).join("<br>");
+            }
+            return formatClienteFichaPoli(ctxCliente, polizas);
+        }
+    }
+
+    if (q === "resumen" || q.includes("resumen")) {
         const vigentes = polizas.filter(p => getPolizaVigenciaStatus(p) === "VIGENTE").length;
-        const vencidas = polizas.filter(p => getPolizaVigenciaStatus(p) === "VENCIDA").length;
-        const anuladas = polizas.filter(p => getPolizaVigenciaStatus(p) === "ANULADA").length;
-        const sinActivos = siniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed)).length;
+        const sinAbiertos = siniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed)).length;
         const incompletos = clientes.filter(isClienteIncompleto).length;
-        return `📊 <strong>Resumen del portal:</strong><br>• Asegurados: <strong>${clientes.length}</strong> (${incompletos} con datos faltantes)<br>• Pólizas: <strong>${polizas.length}</strong> total (<strong>${vigentes}</strong> vigentes, ${vencidas} vencidas, ${anuladas} anuladas)<br>• Siniestros en gestión: <strong>${sinActivos}</strong><br>• Eventos en agenda hoy: <strong>${agendaHoy.length}</strong><br>• Compañías: ${companias.join(", ") || "Ninguna"}`;
+        poliLastContext.topic = "resumen";
+        return `
+            <strong>Resumen de tu cartera:</strong><br>
+            • Asegurados: <strong>${clientes.length}</strong> (${incompletos} con datos faltantes)<br>
+            • Pólizas cargadas: <strong>${polizas.length}</strong> (<strong>${vigentes}</strong> vigentes)<br>
+            • Compañías: <strong>${companias.length}</strong><br>
+            • Siniestros en gestión: <strong>${sinAbiertos}</strong><br>
+            • Eventos en agenda hoy: <strong>${agendaHoy.length}</strong>
+        `;
     }
 
-    if (norm.includes("siniestro") || norm.includes("choque") || norm.includes("reclamo") || norm.includes("perito") || norm.includes("tramitador")) {
-        const matchedSin = siniestros.filter(s => {
-            const tram = s.tramitador || {};
-            const blob = normalizeSearchText(`${s.numero} ${s.polizaNumero} ${s.clienteNombre} ${s.compania} ${s.detalle} ${s.avisoTexto} ${tram.nombre}`);
-            return effectiveTokens.some(t => !["siniestro", "siniestros", "activo", "activos", "gestion", "gestión", "tramitador"].includes(t) && blob.includes(t));
-        });
-
-        if (matchedSin.length > 0) {
-            return matchedSin.slice(0, 5).map(s => {
-                const st = SINIESTRO_ESTADOS[s.estado]?.label || s.estado;
+    if (q === "siniestros" || q.includes("siniestro")) {
+        const abiertos = siniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed));
+        poliLastContext.topic = "siniestros";
+        if (abiertos.length === 0) return "No tenés siniestros abiertos o en gestión en este momento.";
+        return `<strong>Siniestros en gestión (${abiertos.length}):</strong><br>` +
+            abiertos.slice(0, 6).map(s => {
                 const dias = getDaysElapsedFromDate(s.fecha);
-                const tramNombre = s.tramitador && s.tramitador.nombre ? ` • Tramitador: ${escapeHtml(s.tramitador.nombre)}` : "";
-                return `🚨 <strong>Sin. #${escapeHtml(s.numero)}</strong> — ${escapeHtml(s.clienteNombre)} (${escapeHtml(s.compania)}, Pól. #${escapeHtml(s.polizaNumero)})<br>Estado: <strong>${escapeHtml(st)}</strong>${dias !== null && !(SINIESTRO_ESTADOS[s.estado]?.closed) ? ` (${dias}d en gestión)` : ""}${tramNombre}${s.detalle ? `<br>Detalle: ${escapeHtml(s.detalle)}` : ""}`;
-            }).join("<hr>");
-        }
-
-        const activos = siniestros.filter(s => !(SINIESTRO_ESTADOS[s.estado]?.closed));
-        if (activos.length === 0) {
-            return "✅ No hay siniestros en gestión actualmente.";
-        }
-        return `🚨 <strong>Siniestros en gestión (${activos.length}):</strong><br>` + activos.slice(0, 6).map(s => {
-            const dias = getDaysElapsedFromDate(s.fecha);
-            return `• <strong>#${escapeHtml(s.numero)}</strong> (${escapeHtml(s.clienteNombre)} • ${escapeHtml(s.compania)}) — ${escapeHtml(SINIESTRO_ESTADOS[s.estado]?.label || s.estado)}${dias !== null ? ` • <strong>${dias}d</strong>` : ""}`;
-        }).join("<br>");
-    }
-
-    if (norm.includes("vencer") || norm.includes("vencimiento") || norm.includes("renovar") || norm.includes("renovacion") || norm.includes("renovación")) {
-        const prox = polizas.filter(p => {
-            if (getPolizaVigenciaStatus(p) !== "VIGENTE") return false;
-            const d = getDaysUntilDate(p.finVigencia);
-            return d !== null && d >= 0 && d <= 30;
-        });
-        if (prox.length === 0) {
-            return "👍 No hay pólizas vigentes que venzan en los próximos 30 días.";
-        }
-        return `⏳ <strong>Próximas a vencer (${prox.length}):</strong><br>` + prox.slice(0, 6).map(p => {
-            const d = getDaysUntilDate(p.finVigencia);
-            return `• <strong>${escapeHtml(p.clienteNombre)}</strong> — Pól. #${escapeHtml(p.numero)} (${escapeHtml(p.compania)}) vence el <strong>${formatDate(p.finVigencia)}</strong> (${d}d)`;
-        }).join("<br>");
-    }
-
-    if (norm.includes("efectivo") || norm.includes("cobranza") || norm.includes("cobrar")) {
-        const efList = polizas.filter(p => normalizeSearchText(p.pago).includes("efectivo"));
-        if (efList.length === 0) return "No hay pólizas registradas con forma de pago en efectivo.";
-        return `💵 <strong>Pólizas en efectivo (${efList.length}):</strong><br>` + efList.slice(0, 6).map(p =>
-            `• <strong>${escapeHtml(p.clienteNombre)}</strong> — Pól. #${escapeHtml(p.numero)} (${escapeHtml(p.compania)}) • Vto: ${formatDate(getEffectiveCobranzaDate(p))}`
-        ).join("<br>");
-    }
-
-    if (norm.includes("agenda") || norm.includes("reunion") || norm.includes("reunión") || norm.includes("hoy")) {
-        if (agendaHoy.length === 0) {
-            return "📅 No tenés eventos cargados en la agenda para hoy.";
-        }
-        return `📅 <strong>Eventos de hoy (${agendaHoy.length}):</strong><br>` + agendaHoy.map(ev =>
-            `• ${ev.hora ? `<strong>${escapeHtml(ev.hora)}</strong> — ` : ""}<strong>${escapeHtml(ev.titulo)}</strong>${ev.link ? ` (<a href="${escapeAttr(normalizeUrl(ev.link))}" target="_blank" rel="noopener noreferrer">Enlace</a>)` : ""}`
-        ).join("<br>");
-    }
-
-    const matchedPolizas = polizas.filter(p => {
-        const b = p.bien || {};
-        const blob = normalizeSearchText(`${p.numero} ${p.clienteNombre} ${p.clienteDni} ${p.compania} ${p.ramo} ${p.pago} ${p.nota} ${b.patente} ${b.marca} ${b.modelo} ${b.cobertura}`);
-        if (effectiveTokens.length === 0) return blob.includes(effectiveQuery);
-        return effectiveTokens.every(tok => blob.includes(tok)) || effectiveTokens.some(tok => tok.length >= 4 && blob.includes(tok));
-    });
-
-    const matchedClientes = clientes.filter(c => {
-        const blob = normalizeSearchText(`${c.nombre} ${c.dni} ${c.telefono} ${c.mail} ${c.domicilio} ${c.nota}`);
-        if (effectiveTokens.length === 0) return blob.includes(effectiveQuery);
-        return effectiveTokens.every(tok => blob.includes(tok)) || effectiveTokens.some(tok => tok.length >= 4 && blob.includes(tok));
-    });
-
-    if (matchedPolizas.length > 0 || matchedClientes.length > 0) {
-        let out = "";
-        if (matchedClientes.length > 0) {
-            out += `👤 <strong>Asegurado(s) (${matchedClientes.length}):</strong><br>` + matchedClientes.slice(0, 3).map(c =>
-                `• <strong>${escapeHtml(c.nombre)}</strong> — DNI/CUIT: ${escapeHtml(c.dni)}${c.telefono ? ` • Tel: ${escapeHtml(c.telefono)}` : ""}${c.mail ? ` • Mail: ${escapeHtml(c.mail)}` : ""}${c.domicilio ? ` • Dom: ${escapeHtml(c.domicilio)}` : ""}`
-            ).join("<br>");
-        }
-        if (matchedPolizas.length > 0) {
-            if (out) out += "<hr>";
-            out += `📄 <strong>Póliza(s) (${matchedPolizas.length}):</strong><br>` + matchedPolizas.slice(0, 4).map(p => {
-                const b = p.bien || {};
-                const pat = b.patente ? ` • Patente: <strong>${escapeHtml(b.patente)}</strong>` : "";
-                const veh = (b.marca || b.modelo) ? ` • ${escapeHtml([b.marca, b.modelo, b.anio].filter(Boolean).join(" "))}` : "";
-                return `• <strong>#${escapeHtml(p.numero)}</strong> — ${escapeHtml(p.clienteNombre)} (${escapeHtml(p.compania)} • ${escapeHtml(p.ramo || b.tipo || "Riesgo")})${veh}${pat}<br>  Estado: <strong>${getPolizaVigenciaStatus(p)}</strong> • Vence: <strong>${formatDate(p.finVigencia)}</strong> • Pago: ${escapeHtml(p.pago)}`;
+                return `• <strong>#${escapeHtml(s.numero)}</strong> (${escapeHtml(s.clienteNombre)}) — ${escapeHtml(SINIESTRO_ESTADOS[s.estado]?.label || s.estado)}${dias !== null ? ` • ${dias}d` : ""}`;
             }).join("<br>");
-        }
-        return out;
     }
 
-    return `No encontré coincidencias exactas para "<strong>${escapeHtml(rawText)}</strong>". Podés preguntarme por nombre de asegurado, DNI/CUIT, patente, N° de póliza, siniestros, vencimientos, cobranzas en efectivo, agenda o pedirme un <em>resumen general</em>.`;
+    if (q === "vencimientos" || q.includes("vencer") || q.includes("vencimiento")) {
+        const prox = polizas.filter(p => isPolizaProximaAVencer(p));
+        poliLastContext.topic = "vencimientos";
+        if (prox.length === 0) return "No hay pólizas vigentes con vencimiento en los próximos 30 días.";
+        return `<strong>Pólizas por vencer en 30 días (${prox.length}):</strong><br>` +
+            prox.slice(0, 6).map(p => `• <strong>#${escapeHtml(p.numero)}</strong> — ${escapeHtml(p.clienteNombre)} (${formatDate(getFechaProximoVencimiento(p))})`).join("<br>");
+    }
+
+    if (q.includes("agenda") || q.includes("reunion") || q.includes("reunión") || q.includes("hoy")) {
+        poliLastContext.topic = "agenda";
+        if (agendaHoy.length === 0) return "No tenés eventos cargados en la agenda para hoy.";
+        return `<strong>Agenda de hoy (${formatDate(getTodayIsoLocal())}):</strong><br>` +
+            agendaHoy.map(ev => `• ${ev.hora ? `<strong>${escapeHtml(ev.hora)}</strong> ` : ""}${escapeHtml(ev.titulo)}${ev.link ? ` — <a href="${escapeAttr(normalizeUrl(ev.link))}" target="_blank" rel="noopener noreferrer">Enlace</a>` : ""}`).join("<br>");
+    }
+
+    if (tokens.length > 0) {
+        const polMatches = polizas.filter(p => {
+            const b = p.bien || {};
+            const hay = normalizeSearchText([
+                p.numero, p.clienteNombre, p.clienteDni, p.compania, p.ramo, p.pago, p.nota,
+                b.patente, b.marca, b.modelo, b.motor, b.chasis, b.cobertura, b.rubro, b.domicilio, b.detalle
+            ].join(" "));
+            return tokens.every(tok => hay.includes(tok));
+        });
+
+        if (polMatches.length > 0) {
+            const firstCli = clientes.find(c => c.id === polMatches[0].clienteId);
+            poliLastContext = {
+                topic: "poliza",
+                clienteId: firstCli ? firstCli.id : null,
+                compania: polMatches[0].compania || null,
+                siniestroId: null
+            };
+            return `Encontré <strong>${polMatches.length}</strong> póliza(s):<br>` +
+                polMatches.slice(0, 5).map(p =>
+                    `• <strong>#${escapeHtml(p.numero)}</strong> — ${escapeHtml(p.clienteNombre)} (${escapeHtml(p.compania)}, ${escapeHtml(p.ramo || "Riesgo")}, vto ${formatDate(p.finVigencia)})`
+                ).join("<br>");
+        }
+    }
+
+    return "No encontré coincidencias exactas con eso. Probá escribir el nombre o DNI de un asegurado, una patente, un número de póliza, una compañía, o tocá <strong>Resumen general</strong>.";
 }
 
 // ==========================================
 // 9. HELPERS DE FORMATO Y FECHAS
 // ==========================================
+function getCompanyBadgeClass(comp) {
+    const n = normalizeSearchText(comp);
+    if (n.includes("cristobal")) return "badge-sc";
+    if (n.includes("sancor")) return "badge-sancor";
+    if (n.includes("mercantil")) return "badge-mercantil";
+    return "badge-other-company";
+}
+
 function formatDate(dateStr) {
     if (!dateStr) return "-";
-    const clean = String(dateStr).split("T")[0];
-    const parts = clean.split("-");
+    const parts = String(dateStr).split("-");
     if (parts.length !== 3) return dateStr;
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
 function getDaysUntilDate(dateStr) {
     if (!dateStr) return null;
-    const clean = String(dateStr).split("T")[0];
-    const parts = clean.split("-");
+    const parts = String(dateStr).split("-");
     if (parts.length !== 3) return null;
-    const target = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-    if (isNaN(target.getTime())) return null;
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const target = new Date(parts[0], parts[1] - 1, parts[2]);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    target.setHours(0, 0, 0, 0);
     return Math.round((target - today) / (1000 * 60 * 60 * 24));
 }
 
 function getDaysElapsedFromDate(dateStr) {
-    const diff = getDaysUntilDate(dateStr);
-    if (diff === null) return null;
-    return Math.max(0, -diff);
+    const daysUntil = getDaysUntilDate(dateStr);
+    if (daysUntil === null) return null;
+    return Math.max(0, -daysUntil);
 }
 
-function getCompanyBadgeClass(company) {
-    const n = normalizeSearchText(company);
-    if (n.includes("san cristobal")) return "badge-sc";
-    if (n.includes("sancor")) return "badge-sancor";
-    if (n.includes("mercantil")) return "badge-mercantil";
-    return "badge-other-company";
+function getDefaultFinVigencia(inicioIso) {
+    const parts = String(inicioIso).split("-");
+    if (parts.length !== 3) return "";
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setFullYear(d.getFullYear() + 1);
+    return d.toISOString().split("T")[0];
 }
 
-function escapeHtml(str) {
-    return String(str || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+function parseExcelDate(val) {
+    if (!val) return "";
+    if (typeof val === "number") {
+        const utcDays = Math.floor(val - 25569);
+        const date = new Date(utcDays * 86400 * 1000);
+        if (!isNaN(date.getTime())) return date.toISOString().split("T")[0];
+    }
+    const str = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+    const parts = str.split(/[\/\-]/);
+    if (parts.length === 3) {
+        let day = parts[0].padStart(2, "0");
+        let month = parts[1].padStart(2, "0");
+        let year = parts[2];
+        if (year.length === 2) year = "20" + year;
+        if (year.length === 4) return `${year}-${month}-${day}`;
+    }
+    return "";
+}
+
+
+function escapeHtml(str) { 
+return String(str || "") 
+.replace(/&/g, "&amp;") 
+.replace(/</g, "&lt;") 
+.replace(/>/g, "&gt;") 
+.replace(/"/g, "&quot;") 
+.replace(/'/g, "&#39;"); 
 }
 
 function escapeAttr(str) {

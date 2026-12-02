@@ -381,6 +381,12 @@
                                 <i class="fa-solid fa-magnifying-glass"></i>
                                 <input type="text" id="search-clientes-page" placeholder="Filtrar asegurado por nombre, apellido, razón social o DNI/CUIT...">
                             </div>
+                            <div class="sort-control">
+                                <label for="filter-cliente-etiqueta"><i class="fa-solid fa-tag"></i> Etiqueta:</label>
+                                <select id="filter-cliente-etiqueta" onchange="onClienteFilterChange()">
+                                    <option value="TODAS">Todas las etiquetas</option>
+                                </select>
+                            </div>
                             <label class="checkbox-label" style="margin:0;">
                                 <input type="checkbox" id="filter-only-incomplete-page" onchange="onClienteFilterChange()">
                                 <span>Solo datos faltantes</span>
@@ -576,7 +582,7 @@
                                         <th>Fecha</th>
                                         <th>Asegurado</th>
                                         <th>Compañía / Póliza</th>
-                                        <th>Detalle, doc y aviso</th>
+                                        <th>Detalle</th>
                                         <th>Estado</th>
                                         <th>Acciones</th>
                                     </tr>
@@ -1080,6 +1086,15 @@
                     <div class="input-group full-col">
                         <label>Nota / Recordatorio del asegurado</label>
                         <input type="text" id="cli-nota" placeholder="Ej: Llamar para ofrecerle nueva póliza / Mandar cupón todos los meses">
+                    </div>
+                    <div class="input-group full-col">
+                        <label><i class="fa-solid fa-tags"></i> Etiquetas del asegurado</label>
+                        <div id="cli-etiquetas-seleccionadas" class="etiquetas-chips-wrap"></div>
+                        <div style="display:flex; gap:0.4rem; margin-top:0.4rem;">
+                            <input type="text" id="cli-nueva-etiqueta" placeholder="Ej: No paga, VIP, Moroso, Referido..." onkeydown="if(event.key==='Enter'){event.preventDefault(); agregarEtiquetaClienteModal();}">
+                            <button type="button" class="btn-secondary btn-xs" onclick="agregarEtiquetaClienteModal()"><i class="fa-solid fa-plus"></i> Agregar</button>
+                        </div>
+                        <div id="cli-etiquetas-existentes-bar" class="etiquetas-chips-wrap" style="margin-top:0.4rem;"></div>
                     </div>
                 </div>
 
