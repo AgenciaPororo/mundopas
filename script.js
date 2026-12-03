@@ -51,9 +51,12 @@ const SANCOR_RAMO_CODES = {
     "200": "Automotor",
     "600": "Accidentes personales",
     "1000": "Casco - Embarcaciones",
+    "1400": "Seguro técnico",
+    "1500": "Responsabilidad Civil",
     "1720": "Vida Obligatorio",
     "1730": "Vida Colectivo",
-    "2100": "Consorcio",
+    "1800": "Combinado familiar",
+    "2100": "Integral de comercio",
     "3100": "Motovehículo"
 };
 
@@ -4879,8 +4882,16 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             let polizasCreadas = 0;
             let polizasActualizadas = 0;
             const polizasNumeroError = [];
+            const numerosVistos = new Set();
+            let filasRepetidas = 0;
 
             validRows.forEach((item, idx) => {
+                // Un mismo número puede venir en varias filas (certificados): se carga una sola póliza
+                const claveNum = String(item.numeroPoliza || "").trim().toLowerCase();
+                if (claveNum) {
+                    if (numerosVistos.has(claveNum)) { filasRepetidas++; return; }
+                    numerosVistos.add(claveNum);
+                }
                 const dniClean = String(item.dni || "").trim();
                 const nombreClean = String(item.nombreAsegurado || "").trim();
 
@@ -4910,7 +4921,8 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     clientesCreados++;
                 } else {
                     let touched = false;
-                    if (nombreClean && (!cliente.nombre || cliente.nombre.startsWith("Asegurado DNI") || cliente.nombre !== nombreClean)) {
+                    const nombreYaConComa = cliente.nombre && cliente.nombre.includes(",") && !nombreClean.includes(",");
+                    if (nombreClean && !nombreYaConComa && (!cliente.nombre || cliente.nombre.startsWith("Asegurado DNI") || cliente.nombre !== nombreClean)) {
                         cliente.nombre = nombreClean;
                         touched = true;
                     }
@@ -5044,6 +5056,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 `• Asegurados nuevos: ${clientesCreados} (${clientesActualizados} actualizados)\n` +
                 `• Pólizas nuevas: ${polizasCreadas}\n` +
                 `• Pólizas actualizadas: ${polizasActualizadas}` +
+                (filasRepetidas > 0 ? `\n• Filas repetidas (certificados del mismo número) omitidas: ${filasRepetidas}` : "") +
                 (polizasNumeroError.length > 0
                     ? `\n\n⚠ ${polizasNumeroError.length} póliza(s) con el número mal cargado. Se crearon igual con todos sus datos, pero quedaron marcadas como "N° mal cargado" en Pólizas:\n` +
                       polizasNumeroError.slice(0, 15).map(n => `   - ${n}`).join("\n") +
@@ -5150,6 +5163,9 @@ function extraerDocumentoDeCliente(rawVal) {
     if (!s) return "";
     if (/^\d{7,8}$/.test(s)) return s;
     if (/^[A-Za-z]?\d{2}-\d{8}-\d$/.test(s)) return s;
+    // Sancor: "D0000032218226" = letra D + 5 ceros + DNI (32218226)
+    const mD = s.match(/^D0{5}(\d{7,8})$/i);
+    if (mD) return mD[1];
     return "";
 }
 
@@ -5280,7 +5296,9 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
     const clienteCol = findVal(["cliente"]);
     const docDeCliente = extraerDocumentoDeCliente(clienteCol);
     const esCuitDeCliente = /^[A-Za-z]?\d{2}-\d{8}-\d$/.test(String(docDeCliente).trim());
-    const dni = dniDirecto || docDeCliente;
+    let dni = dniDirecto || docDeCliente;
+    // CUIT con prefijo de letra (ej. "J30-71873073-9") -> "30-71873073-9"
+    if (/^[A-Za-z]\d{2}-\d{8}-\d$/.test(String(dni).trim())) dni = String(dni).trim().slice(1);
 
     let apellido = findVal(["apellido", "apellidos"]);
     let nombreSolo = findVal(["nombre", "nombres", "primer nombre"]);
@@ -5300,7 +5318,7 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
         }
     }
 
-    let tipoCliente = /s\.?a\.?|s\.?r\.?l\.?|empresa|sociedad|transport|comercio|sa\b|srl\b|consorcio/i.test(nombreAsegurado)
+    let tipoCliente = /(^|\s)(s\.?a\.?|s\.?r\.?l\.?|s\.?a\.?s\.?|s\.?c\.?a\.?)(\s|$)|empresa|sociedad|transport|comercio|consorcio|cooperativa|asociacion|fundacion/i.test(nombreAsegurado)
         ? "EMPRESA"
         : "PERSONA";
     if (esCuitDeCliente) tipoCliente = "EMPRESA";
@@ -5318,7 +5336,9 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
     const mail = findVal(["correo electronico", "correo electrónico", "correo", "mail", "email", "e-mail"]);
     const telefono = findVal(["telefono", "teléfono", "tel", "celular", "cel", "whatsapp", "movil"]);
     const domicilio = findVal(["domicilio", "direccion", "dirección", "calle", "localidad"]);
-    const numeroPoliza = findVal(["poliza", "pa3liza", "póliza", "nro poliza", "n poliza", "numero de poliza", "num poliza", "certificado"]);
+    const esSancor = normalizeSearchText(compania).includes("sancor");
+    // Sancor: el número de póliza es la columna "Referencia" (la columna "Póliza" es otro dato interno)
+    const numeroPoliza = findVal([...(esSancor ? ["referencia"] : []), "poliza", "pa3liza", "póliza", "nro poliza", "n poliza", "numero de poliza", "num poliza", "certificado"]);
     const ramoRaw = findVal(["ramo", "riesgo", "tipo de seguro", "seccion", "sección"]);
 
     const marca = findVal(["marca", "marca vehiculo", "marca auto"]);
@@ -5327,7 +5347,7 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
     const patente = findVal(["patente", "dominio", "chapapatente", "nro patente"]);
     const motor = findVal(["motor", "nro motor", "n motor", "numero de motor"]);
     const chasis = findVal(["chasis", "nro chasis", "n chasis", "bastidor", "numero de chasis"]);
-    const cobertura = findVal(["cobertura", "plan", "producto", "suma asegurada"]);
+    const cobertura = esSancor ? "" : findVal(["cobertura", "plan", "producto", "suma asegurada"]);
 
     const rubro = findVal(["rubro", "uso", "destino"]);
     const domicilioRiesgo = findVal(["domicilio riesgo", "ubicacion", "ubicación"]);
@@ -5335,8 +5355,8 @@ function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
     const nota = findVal(["nota", "observacion", "observación", "observaciones", "comentario"]);
     const pago = findVal(["forma de pago", "pago", "medio de pago", "cobranza"]) || pagoDefault;
 
-    const inicioRaw = findVal(["inicio", "inicio vigencia", "desde", "vigencia desde", "fecha inicio", "alta"]);
-    const finRaw = findVal(["fin", "fin vigencia", "hasta", "vigencia hasta", "vencimiento", "vto", "fecha vencimiento"]);
+    const inicioRaw = findVal(["fecha inicio vigencia", "inicio", "inicio vigencia", "desde", "vigencia desde", "fecha inicio", "alta"]);
+    const finRaw = findVal(["fecha fin vigencia", "fin", "fin vigencia", "hasta", "vigencia hasta", "vencimiento", "vto", "fecha vencimiento"]);
 
     const ramoCodeRaw = String(ramoRaw || "").trim();
     const esArchivoSancor = normalizeSearchText(compania).includes("sancor");
