@@ -122,12 +122,8 @@
                         <div class="actions-header">
                             <h2>Panel de Inicio</h2>
                             <div class="action-buttons">
-                                <button type="button" class="btn-secondary btn-sm" onclick="openClienteModal()">
-                                    <i class="fa-solid fa-user-plus"></i> Cargar asegurado
-                                </button>
-                                <button type="button" class="btn-primary btn-sm" onclick="openPolizaModal()">
-                                    <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
-                                </button>
+                                <button type="button" class="btn-secondary btn-sm btn-icon-only" onclick="openClienteModal()" title="Cargar asegurado" aria-label="Cargar asegurado"><i class="fa-solid fa-user-plus"></i></button>
+                                <button type="button" class="btn-primary btn-sm btn-icon-only" onclick="openPolizaModal()" title="Cargar póliza" aria-label="Cargar póliza"><i class="fa-solid fa-file-circle-plus"></i></button>
                             </div>
                         </div>
 
@@ -137,7 +133,12 @@
                         <!-- Recordatorios y Pedidos realizados a compañías -->
                         <section class="home-notes-grid">
                             <div class="home-note-card home-recordatorios-box">
-                                <h3><i class="fa-solid fa-list-check"></i> Recordatorios</h3>
+                                <div class="home-note-title-row">
+                                    <h3><i class="fa-solid fa-list-check"></i> Recordatorios</h3>
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="openRegistroHome('recordatorios')" title="Ver registro de recordatorios (pendientes y listos)">
+                                        <i class="fa-solid fa-clock-rotate-left"></i> Ver registro <span id="home-registro-rec-count" class="registro-count-pill">0</span>
+                                    </button>
+                                </div>
                                 <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "llamar a fulano", "ver costos de póliza tal", "pedir endoso de domicilio".</p>
                                 <div class="inline-form" style="margin-bottom:0.6rem;">
                                     <input type="text" id="home-recordatorio-input" placeholder="Escribir recordatorio...">
@@ -149,7 +150,12 @@
                             </div>
 
                             <div class="home-note-card home-pedidos-box">
-                                <h3><i class="fa-solid fa-building-circle-check"></i> Pedidos realizados a compañías</h3>
+                                <div class="home-note-title-row">
+                                    <h3><i class="fa-solid fa-building-circle-check"></i> Pedidos realizados a compañías</h3>
+                                    <button type="button" class="btn-outline-dark btn-xs" onclick="openRegistroHome('pedidos')" title="Ver registro de pedidos (pendientes y listos)">
+                                        <i class="fa-solid fa-clock-rotate-left"></i> Ver registro <span id="home-registro-ped-count" class="registro-count-pill">0</span>
+                                    </button>
+                                </div>
                                 <p class="muted-text" style="margin-bottom:0.55rem;">Ej: "pedí reintegro de grúa", "pedí cotización de grúa", etc.</p>
                                 <div class="inline-form" style="margin-bottom:0.6rem;">
                                     <input type="text" id="home-pedido-comp" placeholder="Compañía (opcional)" style="max-width:160px;">
@@ -173,15 +179,9 @@
                                 <span id="polizas-cartera-pill" class="cartera-pill">0 en cartera</span>
                             </div>
                             <div class="action-buttons">
-                                <button class="btn-primary btn-sm" onclick="openPolizaModal()">
-                                    <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
-                                </button>
-                                <button class="btn-secondary btn-sm" onclick="openClienteModal()">
-                                    <i class="fa-solid fa-user-plus"></i> Cargar asegurado
-                                </button>
-                                <button class="btn-excel btn-sm" onclick="openModal('modal-masiva')">
-                                    <i class="fa-solid fa-file-excel"></i> Carga masiva Excel
-                                </button>
+                                <button class="btn-primary btn-sm btn-icon-only" onclick="openPolizaModal()" title="Cargar póliza" aria-label="Cargar póliza"><i class="fa-solid fa-file-circle-plus"></i></button>
+                                <button class="btn-secondary btn-sm btn-icon-only" onclick="openClienteModal()" title="Cargar asegurado" aria-label="Cargar asegurado"><i class="fa-solid fa-user-plus"></i></button>
+                                <button class="btn-excel btn-sm btn-icon-only" onclick="openModal('modal-masiva')" title="Carga masiva Excel" aria-label="Carga masiva Excel"><i class="fa-solid fa-file-excel"></i></button>
                                 <button class="btn-excel btn-sm" onclick="exportPolizasExcel()">
                                     <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
                                 </button>
@@ -364,12 +364,8 @@
                         <div class="actions-header">
                             <h2>Asegurados</h2>
                             <div class="action-buttons">
-                                <button class="btn-secondary btn-sm" onclick="openClienteModal()">
-                                    <i class="fa-solid fa-user-plus"></i> Cargar asegurado
-                                </button>
-                                <button class="btn-primary btn-sm" onclick="openPolizaModal()">
-                                    <i class="fa-solid fa-file-circle-plus"></i> Cargar póliza
-                                </button>
+                                <button class="btn-secondary btn-sm btn-icon-only" onclick="openClienteModal()" title="Cargar asegurado" aria-label="Cargar asegurado"><i class="fa-solid fa-user-plus"></i></button>
+                                <button class="btn-primary btn-sm btn-icon-only" onclick="openPolizaModal()" title="Cargar póliza" aria-label="Cargar póliza"><i class="fa-solid fa-file-circle-plus"></i></button>
                                 <button class="btn-excel btn-sm" onclick="exportClientesExcel()">
                                     <i class="fa-solid fa-file-arrow-down"></i> Descargar excel
                                 </button>
@@ -921,6 +917,28 @@
                     <i class="fa-solid fa-pen"></i> Editar siniestro
                 </button>
                 <button type="button" class="btn-primary btn-sm" onclick="closeModal('modal-historial-siniestro')">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: REGISTRO DE RECORDATORIOS / PEDIDOS (INICIO) -->
+    <div id="modal-registro-home" class="modal hidden">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3 id="registro-home-titulo"><i class="fa-solid fa-clock-rotate-left"></i> Registro</h3>
+                <span class="close-btn" onclick="closeModal('modal-registro-home')">×</span>
+            </div>
+            <div class="registro-home-toolbar">
+                <input type="text" id="registro-home-search" placeholder="Buscar en el registro..." oninput="renderRegistroHome()">
+                <select id="registro-home-filter" onchange="renderRegistroHome()">
+                    <option value="TODOS">Todos</option>
+                    <option value="PENDIENTES">Solo pendientes</option>
+                    <option value="LISTOS">Solo listos</option>
+                </select>
+            </div>
+            <div id="registro-home-body" class="detalle-content"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn-primary btn-sm" onclick="closeModal('modal-registro-home')">Cerrar</button>
             </div>
         </div>
     </div>

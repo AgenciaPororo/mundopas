@@ -2562,3 +2562,38 @@ button {
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* ===== Botones solo icono (Cargar póliza / asegurado / carga masiva) ===== */
+.btn-icon-only {
+    width: 38px;
+    height: 34px;
+    padding: 0 !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+}
+.btn-icon-only i { margin: 0 !important; }
+
+/* ===== Inicio: registro de recordatorios / pedidos ===== */
+.home-note-title-row { display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.3rem; }
+.home-note-title-row h3 { margin:0; }
+.registro-count-pill { display:inline-block; min-width:1.15rem; padding:0 0.35rem; margin-left:0.2rem; border-radius:999px; background:#e2e8f0; color:#334155; font-size:0.68rem; font-weight:700; text-align:center; }
+.registro-home-toolbar { display:flex; gap:0.5rem; flex-wrap:wrap; padding:0 1.25rem 0.6rem; }
+.registro-home-toolbar input { flex:1; min-width:180px; }
+.registro-home-row { display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem; padding:0.6rem 0.75rem; margin-bottom:0.45rem; background:#fff; border:1px solid #e2e8f0; border-radius:8px; }
+.registro-home-row.is-done { background:#f8fafc; }
+.registro-home-row.is-done .registro-home-text { color:#64748b; text-decoration:line-through; }
+.registro-home-main { flex:1; min-width:0; }
+.registro-home-text { margin-top:0.25rem; font-size:0.85rem; word-break:break-word; }
+.registro-home-toolbar input,
+.registro-home-toolbar select {
+    padding: 0.5rem 0.7rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: inherit;
+    background: #fff;
+}
+.registro-home-toolbar input:focus,
+.registro-home-toolbar select:focus { outline: none; border-color: var(--primary); }

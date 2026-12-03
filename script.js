@@ -245,10 +245,19 @@ const DB = {
     getClientes() {
         try {
             const list = JSON.parse(localStorage.getItem("mp_clientes")) || [];
-            return list.map(c => ({
-                ...c,
-                etiquetas: Array.isArray(c.etiquetas) ? c.etiquetas.map(t => String(t).trim()).filter(Boolean) : []
-            }));
+            return list.filter(c => c && typeof c === "object").map((c, i) => {
+                const nombreFallback = c.nombre
+                    || c.razonSocial
+                    || [c.apellido, c.primerNombre].filter(Boolean).join(", ")
+                    || "Asegurado sin nombre";
+                return {
+                    ...c,
+                    id: (c.id !== undefined && c.id !== null && String(c.id) !== "") ? String(c.id) : `CLI-LEGACY-${i}`,
+                    nombre: String(nombreFallback),
+                    dni: (c.dni === undefined || c.dni === null) ? "" : String(c.dni),
+                    etiquetas: Array.isArray(c.etiquetas) ? c.etiquetas.map(t => String(t).trim()).filter(Boolean) : []
+                };
+            });
         } catch {
             return [];
         }
@@ -273,8 +282,9 @@ const DB = {
     getPolizas() {
         try {
             const list = JSON.parse(localStorage.getItem("mp_polizas")) || [];
-            return list.map(p => ({
+            return list.filter(p => p && typeof p === "object").map(p => ({
                 ...p,
+                clienteId: (p.clienteId === undefined || p.clienteId === null) ? "" : String(p.clienteId),
                 historialPagos: Array.isArray(p.historialPagos) ? p.historialPagos : []
             }));
         } catch {
@@ -377,8 +387,9 @@ const DB = {
     getSiniestros() {
         try {
             const list = JSON.parse(localStorage.getItem("mp_siniestros")) || [];
-            return list.map(s => ({
+            return list.filter(s => s && typeof s === "object").map(s => ({
                 ...s,
+                clienteId: (s.clienteId === undefined || s.clienteId === null) ? "" : String(s.clienteId),
                 gestiones: Array.isArray(s.gestiones) ? s.gestiones : [],
                 tramitador: s.tramitador && typeof s.tramitador === "object"
                     ? {
@@ -3288,6 +3299,40 @@ function createClientePicker(cfg) {
         cfg.onSelect(id);
     }
 
+    function selectFirstMatch() {
+        const sel = document.getElementById(cfg.selectId);
+        if (!sel || sel.classList.contains("hidden") || sel.options.length === 0) return false;
+        if (!sel.value) sel.selectedIndex = 0;
+        onSelect();
+        return true;
+    }
+
+    // Enter en el buscador elige la coincidencia (en vez de enviar el formulario); flecha abajo pasa a la lista
+    const searchEl = document.getElementById(cfg.searchId);
+    if (searchEl) {
+        searchEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+                ev.preventDefault();
+                selectFirstMatch();
+            } else if (ev.key === "ArrowDown") {
+                const sel = document.getElementById(cfg.selectId);
+                if (sel && !sel.classList.contains("hidden") && sel.options.length > 0) {
+                    ev.preventDefault();
+                    if (!sel.value) sel.selectedIndex = 0;
+                    sel.focus();
+                }
+            }
+        });
+    }
+    // Clic en una opcion (aunque ya estuviera marcada) la confirma; Enter sobre la lista tambien
+    const selEl = document.getElementById(cfg.selectId);
+    if (selEl) {
+        selEl.addEventListener("click", () => { if (selEl.value) onSelect(); });
+        selEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") { ev.preventDefault(); if (selEl.value) onSelect(); }
+        });
+    }
+
     return { populate, filter, onSelect };
 }
 
@@ -5410,13 +5455,22 @@ function renderHomeNotes() {
 
     const notes = DB.getHomeNotes();
 
-    if (notes.recordatorios.length === 0) {
-        recListEl.innerHTML = `<p class="muted-text">No hay recordatorios cargados todavía.</p>`;
+    // En el Inicio solo se muestran los PENDIENTES; los listos pasan al registro ("Ver registro")
+    const recPendientes = notes.recordatorios.filter(r => !r.hecho);
+    const pedPendientes = notes.pedidosCompanias.filter(p => !p.resuelto);
+
+    const recCount = document.getElementById("home-registro-rec-count");
+    if (recCount) recCount.textContent = notes.recordatorios.length;
+    const pedCount = document.getElementById("home-registro-ped-count");
+    if (pedCount) pedCount.textContent = notes.pedidosCompanias.length;
+
+    if (recPendientes.length === 0) {
+        recListEl.innerHTML = `<p class="muted-text">${notes.recordatorios.length > 0 ? "No hay recordatorios pendientes. Los listos están en el registro." : "No hay recordatorios cargados todavía."}</p>`;
     } else {
-        recListEl.innerHTML = notes.recordatorios.map(r => `
-            <div class="home-note-row ${r.hecho ? "done" : ""}">
+        recListEl.innerHTML = recPendientes.map(r => `
+            <div class="home-note-row">
                 <label class="checkbox-label" style="margin:0; flex:1;">
-                    <input type="checkbox" ${r.hecho ? "checked" : ""} onchange="toggleRecordatorioHome('${r.id}')">
+                    <input type="checkbox" onchange="toggleRecordatorioHome('${r.id}')">
                     <span>${escapeHtml(r.texto)}</span>
                 </label>
                 <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarRecordatorioHome('${r.id}')" title="Eliminar">×</button>
@@ -5424,13 +5478,13 @@ function renderHomeNotes() {
         `).join("");
     }
 
-    if (notes.pedidosCompanias.length === 0) {
-        pedListEl.innerHTML = `<p class="muted-text">No hay pedidos a compañías registrados todavía.</p>`;
+    if (pedPendientes.length === 0) {
+        pedListEl.innerHTML = `<p class="muted-text">${notes.pedidosCompanias.length > 0 ? "No hay pedidos pendientes. Los listos están en el registro." : "No hay pedidos a compañías registrados todavía."}</p>`;
     } else {
-        pedListEl.innerHTML = notes.pedidosCompanias.map(p => `
-            <div class="home-note-row ${p.resuelto ? "done" : ""}">
+        pedListEl.innerHTML = pedPendientes.map(p => `
+            <div class="home-note-row">
                 <label class="checkbox-label" style="margin:0; flex:1;">
-                    <input type="checkbox" ${p.resuelto ? "checked" : ""} onchange="togglePedidoCompaniaHome('${p.id}')">
+                    <input type="checkbox" onchange="togglePedidoCompaniaHome('${p.id}')">
                     <span>
                         ${p.compania ? `<span class="badge badge-info">${escapeHtml(p.compania)}</span> ` : ""}
                         ${escapeHtml(p.texto)}
@@ -5441,6 +5495,121 @@ function renderHomeNotes() {
             </div>
         `).join("");
     }
+
+    refreshRegistroHomeIfOpen();
+}
+
+// ----- Registro (ventana emergente) de recordatorios y pedidos -----
+let registroHomeKind = "pedidos";
+
+function openRegistroHome(kind) {
+    registroHomeKind = kind === "recordatorios" ? "recordatorios" : "pedidos";
+    const search = document.getElementById("registro-home-search");
+    const filter = document.getElementById("registro-home-filter");
+    if (search) search.value = "";
+    if (filter) filter.value = "TODOS";
+    renderRegistroHome();
+    openModal("modal-registro-home");
+}
+
+function refreshRegistroHomeIfOpen() {
+    const modal = document.getElementById("modal-registro-home");
+    if (modal && !modal.classList.contains("hidden")) renderRegistroHome();
+}
+
+function renderRegistroHome() {
+    const body = document.getElementById("registro-home-body");
+    const titulo = document.getElementById("registro-home-titulo");
+    if (!body) return;
+
+    const esRec = registroHomeKind === "recordatorios";
+    if (titulo) {
+        titulo.innerHTML = esRec
+            ? `<i class="fa-solid fa-clock-rotate-left"></i> Registro de Recordatorios`
+            : `<i class="fa-solid fa-clock-rotate-left"></i> Registro de Pedidos a Compañías`;
+    }
+
+    const notes = DB.getHomeNotes();
+    const term = normalizeSearchText(document.getElementById("registro-home-search")?.value || "");
+    const filtro = document.getElementById("registro-home-filter")?.value || "TODOS";
+
+    let items = (esRec ? notes.recordatorios : notes.pedidosCompanias).map(it => ({
+        ...it,
+        _listo: esRec ? !!it.hecho : !!it.resuelto
+    }));
+
+    if (filtro === "PENDIENTES") items = items.filter(it => !it._listo);
+    if (filtro === "LISTOS") items = items.filter(it => it._listo);
+    if (term) {
+        items = items.filter(it => normalizeSearchText(`${it.texto} ${it.compania || ""}`).includes(term));
+    }
+
+    // Pendientes primero, luego listos
+    items.sort((a, b) => Number(a._listo) - Number(b._listo));
+
+    if (items.length === 0) {
+        body.innerHTML = `<p class="muted-text">No hay elementos en el registro con este filtro.</p>`;
+        return;
+    }
+
+    body.innerHTML = items.map(it => {
+        const fechaListo = esRec ? it.hechoEn : it.resueltoEn;
+        const estadoBadge = it._listo
+            ? `<span class="badge badge-auto"><i class="fa-solid fa-check"></i> Listo</span>`
+            : `<span class="badge badge-warn">Pendiente</span>`;
+        const fechas = [
+            it.fecha ? `Cargado: ${formatDate(it.fecha)}` : "",
+            (it._listo && fechaListo) ? `Listo: ${formatDate(fechaListo)}` : ""
+        ].filter(Boolean).join(" • ");
+        const idEsc = escapeAttr(it.id);
+        return `
+            <div class="registro-home-row ${it._listo ? "is-done" : ""}">
+                <div class="registro-home-main">
+                    <div>
+                        ${estadoBadge}
+                        ${it.compania ? `<span class="badge badge-info">${escapeHtml(it.compania)}</span>` : ""}
+                    </div>
+                    <div class="registro-home-text">${escapeHtml(it.texto)}</div>
+                    ${fechas ? `<div class="muted-text" style="font-size:0.72rem;">${fechas}</div>` : ""}
+                </div>
+                <div class="actions-cell">
+                    ${it._listo
+                        ? `<button type="button" class="btn-secondary btn-xs" onclick="reabrirItemRegistroHome('${idEsc}')" title="Volver a ponerlo como pendiente"><i class="fa-solid fa-rotate-left"></i> Volver a pendiente</button>`
+                        : `<button type="button" class="btn-primary btn-xs" onclick="completarItemRegistroHome('${idEsc}')" title="Marcar como listo"><i class="fa-solid fa-check"></i> Listo</button>`}
+                    <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarItemRegistroHome('${idEsc}')" title="Eliminar del registro">×</button>
+                </div>
+            </div>
+        `;
+    }).join("");
+}
+
+function setItemHomeListo(id, listo) {
+    const notes = DB.getHomeNotes();
+    const hoy = getTodayIsoLocal();
+    if (registroHomeKind === "recordatorios") {
+        notes.recordatorios = notes.recordatorios.map(r => r.id === id
+            ? { ...r, hecho: listo, hechoEn: listo ? hoy : "" } : r);
+    } else {
+        notes.pedidosCompanias = notes.pedidosCompanias.map(p => p.id === id
+            ? { ...p, resuelto: listo, resueltoEn: listo ? hoy : "" } : p);
+    }
+    DB.saveHomeNotes(notes);
+    renderHomeNotes();
+}
+
+function reabrirItemRegistroHome(id) { setItemHomeListo(id, false); }
+function completarItemRegistroHome(id) { setItemHomeListo(id, true); }
+
+function eliminarItemRegistroHome(id) {
+    if (!confirm("¿Eliminar definitivamente este elemento del registro?")) return;
+    const notes = DB.getHomeNotes();
+    if (registroHomeKind === "recordatorios") {
+        notes.recordatorios = notes.recordatorios.filter(r => r.id !== id);
+    } else {
+        notes.pedidosCompanias = notes.pedidosCompanias.filter(p => p.id !== id);
+    }
+    DB.saveHomeNotes(notes);
+    renderHomeNotes();
 }
 
 function agregarRecordatorioHome() {
@@ -5457,7 +5626,8 @@ function agregarRecordatorioHome() {
 
 function toggleRecordatorioHome(id) {
     const notes = DB.getHomeNotes();
-    notes.recordatorios = notes.recordatorios.map(r => r.id === id ? { ...r, hecho: !r.hecho } : r);
+    notes.recordatorios = notes.recordatorios.map(r => r.id === id
+        ? { ...r, hecho: !r.hecho, hechoEn: !r.hecho ? getTodayIsoLocal() : "" } : r);
     DB.saveHomeNotes(notes);
     renderHomeNotes();
 }
@@ -5492,7 +5662,8 @@ function agregarPedidoCompaniaHome() {
 
 function togglePedidoCompaniaHome(id) {
     const notes = DB.getHomeNotes();
-    notes.pedidosCompanias = notes.pedidosCompanias.map(p => p.id === id ? { ...p, resuelto: !p.resuelto } : p);
+    notes.pedidosCompanias = notes.pedidosCompanias.map(p => p.id === id
+        ? { ...p, resuelto: !p.resuelto, resueltoEn: !p.resuelto ? getTodayIsoLocal() : "" } : p);
     DB.saveHomeNotes(notes);
     renderHomeNotes();
 }
