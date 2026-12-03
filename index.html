@@ -234,7 +234,7 @@
                                             <strong id="kpi-cobranzas-hoy-count">0 ›</strong>
                                         </button>
                                         <button type="button" class="kpi-stat-row" onclick="applyQuickFilterFromPanel('IMPAGAS')" title="Pólizas en efectivo con el cobro vencido y sin pago informado">
-                                            <span>Efectivo sin pago</span>
+                                            <span>Efectivo impagas</span>
                                             <strong id="kpi-impagas-count">0 ›</strong>
                                         </button>
                                     </div>
@@ -314,10 +314,10 @@
                                         <i class="fa-solid fa-bell"></i> Cobranzas hoy
                                     </button>
                                     <button type="button" class="chip-btn chip-btn-impagas" data-quick="IMPAGAS" onclick="setQuickFilter('IMPAGAS', this)" title="Efectivo, vencidas y sin pago informado: quién no pagó o qué pago falta informar">
-                                        <i class="fa-solid fa-circle-exclamation"></i> Efectivo sin pago <span id="chip-impagas-count" class="chip-count">0</span>
+                                        <i class="fa-solid fa-circle-exclamation"></i> Efectivo impagas <span id="chip-impagas-count" class="chip-count">0</span>
                                     </button>
-                                    <button type="button" class="chip-btn" data-quick="NUMERO_ERROR" onclick="setQuickFilter('NUMERO_ERROR', this)" title="Pólizas cuyo número no respeta el formato de la compañía">
-                                        <i class="fa-solid fa-triangle-exclamation"></i> N° mal cargado <span id="chip-numero-error-count" class="chip-count chip-count-warn">0</span>
+                                    <button type="button" class="chip-btn chip-btn-icon" data-quick="NUMERO_ERROR" onclick="setQuickFilter('NUMERO_ERROR', this)" title="Pólizas cuyo número no respeta el formato de la compañía" aria-label="Pólizas cuyo número no respeta el formato de la compañía">
+                                        <i class="fa-solid fa-triangle-exclamation"></i><span id="chip-numero-error-count" class="chip-count chip-count-warn">0</span>
                                     </button>
                                 </div>
                                 <div class="sort-control">
@@ -1016,7 +1016,8 @@
                             </div>
                             <div class="input-group">
                                 <label>CUIT *</label>
-                                <input type="text" id="cli-cuit" placeholder="Ej: 30-71234567-9">
+                                <input type="text" id="cli-cuit" placeholder="Ej: 30-71234567-9" inputmode="numeric" maxlength="13">
+                                <small id="cli-cuit-hint" class="numero-hint hidden"></small>
                             </div>
                         </div>
                     </div>

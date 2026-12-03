@@ -2893,14 +2893,18 @@ function renderAgendaView() {
 // ==========================================
 // 4. GESTIÓN DE ASEGURADOS (ETIQUETAS + FILTRO + SELECTOR COMPARTIDO)
 // ==========================================
+// El CUIT de una empresa debe tener exactamente 11 dígitos (se aceptan guiones o puntos al escribirlo)
+function cuitTiene11Digitos(valor) {
+    return String(valor || "").replace(/\D/g, "").length === 11;
+}
+
 function isClienteIncompleto(c) {
-    return !c.domicilio || !c.domicilio.trim() ||
-           !c.telefono || !c.telefono.trim() ||
-           !c.mail || !c.mail.trim();
+    return getFaltantesCliente(c).length > 0;
 }
 
 function getFaltantesCliente(c) {
     const faltan = [];
+    if (c.tipoCliente === "EMPRESA" && !cuitTiene11Digitos(c.dni)) faltan.push("CUIT válido (11 dígitos)");
     if (!c.domicilio || !c.domicilio.trim()) faltan.push("Domicilio");
     if (!c.telefono || !c.telefono.trim()) faltan.push("Teléfono");
     if (!c.mail || !c.mail.trim()) faltan.push("Email");
@@ -3238,7 +3242,7 @@ function renderClientesPage() {
             : "";
         const estadoHtml = faltantes.length > 0
             ? `<div style="margin-top:0.2rem;"><span class="badge badge-warn"><i class="fa-solid fa-triangle-exclamation"></i> Incompleto — Falta: ${faltantes.join(", ")}</span></div>`
-            : `<div style="margin-top:0.2rem;"><span class="badge badge-auto"><i class="fa-solid fa-check"></i> Datos completos</span></div>`;
+            : "";
 
         const notaHtml = c.nota ? `<div class="note-preview"><i class="fa-regular fa-note-sticky"></i> ${escapeHtml(c.nota)}</div>` : "";
         const checked = selectedClienteIds.has(c.id) ? "checked" : "";
@@ -3356,6 +3360,16 @@ function openClienteModal(clienteId = null) {
     openModal("modal-cliente");
 }
 
+function updateClienteCuitHint() {
+    const inp = document.getElementById("cli-cuit");
+    const hint = document.getElementById("cli-cuit-hint");
+    if (!inp || !hint) return;
+    const digits = inp.value.replace(/\D/g, "").length;
+    if (!inp.value.trim()) { hint.className = "numero-hint hidden"; hint.textContent = ""; return; }
+    if (digits === 11) { hint.className = "numero-hint ok"; hint.textContent = "CUIT con 11 dígitos."; }
+    else { hint.className = "numero-hint"; hint.textContent = `El CUIT debe tener 11 dígitos (ahora tiene ${digits}).`; }
+}
+
 document.getElementById("form-cliente").addEventListener("submit", (e) => {
     e.preventDefault();
     const existingId = document.getElementById("cli-id").value;
@@ -3372,6 +3386,11 @@ document.getElementById("form-cliente").addEventListener("submit", (e) => {
         dni = document.getElementById("cli-cuit").value.trim();
         if (!razonSocial || !dni) {
             alert("Completá la Razón Social y el CUIT de la empresa.");
+            return;
+        }
+        if (!cuitTiene11Digitos(dni)) {
+            alert("El CUIT de la empresa debe tener 11 dígitos.");
+            document.getElementById("cli-cuit").focus();
             return;
         }
         nombre = razonSocial;
@@ -3887,6 +3906,7 @@ document.getElementById("form-poliza").addEventListener("submit", (e) => {
     }
 });
 
+document.getElementById("cli-cuit").addEventListener("input", updateClienteCuitHint);
 document.getElementById("pol-numero").addEventListener("input", updatePolizaNumeroHint);
 document.getElementById("pol-compania").addEventListener("change", updatePolizaNumeroHint);
 document.getElementById("pol-ramo").addEventListener("change", updatePolizaNumeroHint);
@@ -4327,6 +4347,14 @@ function isCobranzaVenceHoy(p) {
     return getDaysUntilDate(effDate) === 0;
 }
 
+let distribucionCompaniasExpandida = false;
+const DISTRIBUCION_VISIBLES = 3;
+
+function toggleDistribucionCompanias() {
+    distribucionCompaniasExpandida = !distribucionCompaniasExpandida;
+    renderPolizas();
+}
+
 function renderPolizasKpisYDistribucion(allPolizas) {
     const pill = document.getElementById("polizas-cartera-pill");
     if (pill) pill.textContent = `${allPolizas.length} en cartera`;
@@ -4394,7 +4422,8 @@ function renderPolizasKpisYDistribucion(allPolizas) {
             .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"));
         const maxVal = Math.max(1, ...sortedEntries.map(([, c]) => c));
 
-        distList.innerHTML = sortedEntries.map(([compName, count]) => {
+        const visibles = distribucionCompaniasExpandida ? sortedEntries : sortedEntries.slice(0, DISTRIBUCION_VISIBLES);
+        distList.innerHTML = visibles.map(([compName, count]) => {
             const pct = count > 0 ? Math.max(4, Math.round((count / maxVal) * 100)) : 0;
             return `
                 <div class="distribucion-item">
@@ -4405,7 +4434,12 @@ function renderPolizasKpisYDistribucion(allPolizas) {
                     <span class="distribucion-count">${count}</span>
                 </div>
             `;
-        }).join("");
+        }).join("") + (sortedEntries.length > DISTRIBUCION_VISIBLES
+            ? `<button type="button" class="distribucion-toggle" onclick="toggleDistribucionCompanias()">
+                   <i class="fa-solid ${distribucionCompaniasExpandida ? "fa-chevron-up" : "fa-chevron-down"}"></i>
+                   ${distribucionCompaniasExpandida ? "Ver menos" : `Ver todas (${sortedEntries.length})`}
+               </button>`
+            : "");
     }
 }
 
@@ -4546,13 +4580,16 @@ function renderPolizas() {
 
         const siniestroTip = siniestrosPoliza.length === 1 ? "Siniestro cargado" : `${siniestrosPoliza.length} siniestros cargados`;
         const siniestroBadge = siniestrosPoliza.length > 0
-            ? `<div><button type="button" class="siniestro-icon-btn" onclick="irASiniestroDePoliza('${p.id}')" title="${siniestroTip}" aria-label="${siniestroTip}"><i class="fa-solid fa-car-burst"></i></button></div>`
+            ? `<button type="button" class="siniestro-icon-btn" onclick="irASiniestroDePoliza('${p.id}')" title="${siniestroTip}" aria-label="${siniestroTip}"><i class="fa-solid fa-car-burst"></i></button>`
             : "";
 
         const numIssue = getPolizaNumeroIssue(p);
+        const numRule = numIssue ? getFormatoPolizaRule(p.compania, p.ramo || (p.bien && p.bien.tipo) || "") : null;
+        const numTip = numIssue ? `No respeta formato de póliza${numRule ? ` (formato: ${numRule.ejemplo})` : ""}` : "";
         const numAlertHtml = numIssue
-            ? `<div><span class="numero-alerta" title="${escapeAttr(numIssue)}"><i class="fa-solid fa-triangle-exclamation"></i> N° mal cargado</span></div>`
+            ? `<span class="numero-alerta-icon" title="${escapeAttr(numTip)}" aria-label="${escapeAttr(numTip)}"><i class="fa-solid fa-triangle-exclamation"></i></span>`
             : "";
+        const iconosPolizaHtml = (numAlertHtml || siniestroBadge) ? `<div class="pol-iconos">${numAlertHtml}${siniestroBadge}</div>` : "";
 
         const origenBadge = p.origen === "EXCEL"
             ? `<span class="badge badge-info" style="margin-top:0.2rem;">Excel</span>`
@@ -4591,9 +4628,8 @@ function renderPolizas() {
             </td>
             <td>
                 <strong>#${escapeHtml(p.numero)}</strong>
-                ${numAlertHtml}
                 <div>${origenBadge}</div>
-                ${siniestroBadge}
+                ${iconosPolizaHtml}
                 ${hiloHtml}
             </td>
             <td>
