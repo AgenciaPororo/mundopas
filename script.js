@@ -4884,8 +4884,10 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 const dniClean = String(item.dni || "").trim();
                 const nombreClean = String(item.nombreAsegurado || "").trim();
 
+                const soloDig = (v) => String(v || "").replace(/\D/g, "");
                 let cliente = clientes.find(c =>
-                    (dniClean && String(c.dni).trim().toLowerCase() === dniClean.toLowerCase()) ||
+                    (dniClean && (String(c.dni).trim().toLowerCase() === dniClean.toLowerCase() ||
+                        (soloDig(dniClean).length >= 7 && soloDig(c.dni) === soloDig(dniClean)))) ||
                     (!dniClean && nombreClean && normalizeSearchText(c.nombre) === normalizeSearchText(nombreClean))
                 );
 
@@ -4969,9 +4971,9 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     renuevaDeId: existingPolIdx >= 0 ? (polizas[existingPolIdx].renuevaDeId || "") : "",
                     numero: numeroPol,
                     pago: item.pago || pagoDefault,
-                    estado: existingPolIdx >= 0 ? (polizas[existingPolIdx].estado || "VIGENTE") : "VIGENTE",
-                    motivoAnulacion: existingPolIdx >= 0 ? (polizas[existingPolIdx].motivoAnulacion || "") : "",
-                    fechaAnulacion: existingPolIdx >= 0 ? (polizas[existingPolIdx].fechaAnulacion || "") : "",
+                    estado: item.anulada ? "ANULADA" : (existingPolIdx >= 0 ? (polizas[existingPolIdx].estado || "VIGENTE") : "VIGENTE"),
+                    motivoAnulacion: item.anulada ? item.motivoAnulacion : (existingPolIdx >= 0 ? (polizas[existingPolIdx].motivoAnulacion || "") : ""),
+                    fechaAnulacion: item.anulada ? (item.fechaAnulacion || getTodayIsoLocal()) : (existingPolIdx >= 0 ? (polizas[existingPolIdx].fechaAnulacion || "") : ""),
                     nota: item.nota || (existingPolIdx >= 0 ? polizas[existingPolIdx].nota || "" : ""),
                     inicioVigencia: item.inicioVigencia || getTodayIsoLocal(),
                     finVigencia: item.finVigencia || getTodayIsoLocal(),
@@ -5057,7 +5059,33 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
     reader.readAsArrayBuffer(file);
 });
 
+// Algunos portales (ej. San Cristóbal) exportan con la dimensión de la hoja mal declarada (A1:R4):
+// la librería solo leería esas filas. Se recalcula el rango real a partir de las celdas existentes.
+function fixWorksheetRange(worksheet) {
+    try {
+        let maxR = -1, maxC = -1, minR = Infinity, minC = Infinity;
+        Object.keys(worksheet).forEach(key => {
+            if (key[0] === "!") return;
+            const addr = XLSX.utils.decode_cell(key);
+            if (addr.r > maxR) maxR = addr.r;
+            if (addr.c > maxC) maxC = addr.c;
+            if (addr.r < minR) minR = addr.r;
+            if (addr.c < minC) minC = addr.c;
+        });
+        if (maxR < 0) return;
+        const declared = worksheet["!ref"] ? XLSX.utils.decode_range(worksheet["!ref"]) : null;
+        const range = {
+            s: { r: Math.min(0, minR), c: Math.min(0, minC) },
+            e: { r: Math.max(maxR, declared ? declared.e.r : 0), c: Math.max(maxC, declared ? declared.e.c : 0) }
+        };
+        worksheet["!ref"] = XLSX.utils.encode_range(range);
+    } catch (e) {
+        console.warn("No se pudo recalcular el rango de la hoja", e);
+    }
+}
+
 function extractSheetRowsAutoHeader(worksheet) {
+    fixWorksheetRange(worksheet);
     const matrix = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "" });
     if (!Array.isArray(matrix) || matrix.length === 0) return [];
 
@@ -5125,7 +5153,114 @@ function extraerDocumentoDeCliente(rawVal) {
     return "";
 }
 
+// ---------- Importación específica: cartera vigente de San Cristóbal ----------
+// Columnas del portal: CLIENTE ("APELLIDO, NOMBRE"), DNI / CUIT, RAMO, PRODUCTO (cobertura),
+// PATENTE, RIESGO (marca + modelo), N° DE PÓLIZA, FECHA INICIO/FIN VIGENCIA, ESTADO, MOTIVO DE CANCELACIÓN.
+const MARCAS_MULTIPALABRA = ["CF MOTO", "MERCEDES BENZ", "ALFA ROMEO", "LAND ROVER", "GREAT WALL", "RAM TRUCKS", "MINI COOPER", "ROYAL ENFIELD", "HARLEY DAVIDSON", "ZONGSHEN MOTOS"];
+
+function splitMarcaModelo(riesgo) {
+    const txt = String(riesgo || "").replace(/\s+/g, " ").trim();
+    if (!txt) return { marca: "", modelo: "" };
+    const up = txt.toUpperCase();
+    const multi = MARCAS_MULTIPALABRA.find(m => up === m || up.startsWith(m + " "));
+    if (multi) return { marca: multi, modelo: txt.slice(multi.length).trim() };
+    const idx = txt.indexOf(" ");
+    return idx < 0 ? { marca: txt, modelo: "" } : { marca: txt.slice(0, idx), modelo: txt.slice(idx + 1).trim() };
+}
+
+function esFilaCarteraSanCristobal(row) {
+    const keys = Object.keys(row).map(k => normalizeSearchText(k).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim());
+    return keys.includes("cliente") && keys.some(k => k.includes("poliza")) && keys.includes("producto");
+}
+
+function normalizeSanCristobalRow(row, compania, pagoDefault) {
+    const get = (...names) => {
+        const wanted = names.map(n => normalizeSearchText(n).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim());
+        for (const [k, v] of Object.entries(row)) {
+            const nk = normalizeSearchText(k).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+            if (wanted.includes(nk)) {
+                const val = String(v ?? "").trim();
+                // Hay columnas vacías de la plantilla con el mismo nombre: se salta hasta encontrar la que trae dato
+                if (val && !/^(none|null|undefined|-)$/i.test(val)) return val;
+            }
+        }
+        return "";
+    };
+
+    const clienteRaw = get("cliente").replace(/\s+/g, " ");
+    const docRaw = get("dni / cuit", "dni cuit", "dni", "cuit");
+    const docDigits = docRaw.replace(/\D/g, "");
+    const esEmpresa = docDigits.length === 11;
+    // CUIT de empresa: NN-NNNNNNNN-N ; DNI de persona: solo dígitos
+    const dni = esEmpresa ? `${docDigits.slice(0, 2)}-${docDigits.slice(2, 10)}-${docDigits.slice(10)}` : docDigits;
+
+    let apellido = "", primerNombre = "", nombreAsegurado = clienteRaw;
+    if (!esEmpresa && clienteRaw.includes(",")) {
+        const i = clienteRaw.indexOf(",");
+        apellido = clienteRaw.slice(0, i).trim().toUpperCase();
+        primerNombre = clienteRaw.slice(i + 1).trim().toUpperCase();
+        nombreAsegurado = `${apellido}, ${primerNombre}`;
+    } else if (!esEmpresa) {
+        nombreAsegurado = clienteRaw.toUpperCase();
+        apellido = nombreAsegurado;
+    }
+
+    const ramoRaw = get("ramo");
+    const rn = normalizeSearchText(ramoRaw);
+    let ramo;
+    if (/\bmoto/.test(rn)) ramo = "Motovehículo";
+    else if (rn.includes("automotor") || rn === "auto") ramo = "Automotor";
+    else if (rn.includes("hogar") || rn.includes("combinado")) ramo = "Combinado familiar";
+    else if (rn.includes("comercio")) ramo = "Integral de comercio";
+    else if (rn.includes("incendio")) ramo = "Incendio";
+    else if (rn.startsWith("ap ") || rn.includes("accidentes")) ramo = "Accidentes personales";
+    else ramo = ramoRaw || "Automotor";
+
+    const esVehiculo = ramo === "Automotor" || ramo === "Motovehículo";
+    const riesgo = get("riesgo");
+    let patente = get("patente");
+    if (/tr[aá]mite/i.test(patente)) patente = "En trámite";
+    const esFlota = esVehiculo && /^flota/i.test(riesgo);
+    const mm = esVehiculo && !esFlota ? splitMarcaModelo(riesgo) : { marca: "", modelo: "" };
+    const producto = get("producto");
+
+    const estadoRaw = normalizeSearchText(get("estado"));
+    const anulada = /cancel|anul|baja/.test(estadoRaw);
+
+    return {
+        compania,
+        tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+        apellido: esEmpresa ? "" : apellido,
+        primerNombre,
+        dni,
+        nombreAsegurado,
+        mail: "", telefono: "", domicilio: "",
+        numeroPoliza: get("n de poliza", "n° de poliza", "nro de poliza", "poliza", "numero de poliza"),
+        ramo,
+        esVehiculo,
+        esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+        marca: mm.marca,
+        modelo: mm.modelo,
+        anio: "",
+        patente: esVehiculo ? patente : "",
+        motor: "", chasis: "",
+        cobertura: esVehiculo ? producto : "",
+        rubro: "", domicilioRiesgo: "",
+        detalleRiesgo: esVehiculo ? (esFlota ? "Flota" : "") : riesgo,
+        nota: "",
+        pago: pagoDefault,
+        inicioVigencia: parseExcelDateToIso(get("fecha inicio vigencia", "inicio vigencia")) || getTodayIsoLocal(),
+        finVigencia: parseExcelDateToIso(get("fecha fin vigencia", "fin vigencia")) || getTodayIsoLocal(),
+        anulada,
+        motivoAnulacion: anulada ? (get("motivo de cancelacion") || "Cancelada en San Cristóbal") : "",
+        fechaAnulacion: anulada ? parseExcelDateToIso(get("fecha de cancelacion")) : ""
+    };
+}
+
 function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
+    if (normalizeSearchText(compania).includes("cristobal") && esFilaCarteraSanCristobal(row)) {
+        return normalizeSanCristobalRow(row, compania, pagoDefault);
+    }
     const entries = Object.entries(row).map(([k, v]) => [normalizeSearchText(k), String(v ?? "").trim()]);
     const findVal = (candidates) => {
         for (const cand of candidates) {
