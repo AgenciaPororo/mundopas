@@ -465,12 +465,13 @@
                                 <input type="text" id="nueva-compania-nombre" required placeholder="Escribí el nombre de la compañía..." autocomplete="off" oninput="onNuevaCompaniaInput()" onfocus="onNuevaCompaniaInput()" onblur="setTimeout(hideCompaniaSuggestions, 180)">
                                 <div id="nueva-compania-suggestions" class="compania-suggestions hidden"></div>
                             </div>
+                            <button type="button" id="btn-ver-todas-companias" class="btn-outline-dark btn-sm" onmousedown="event.preventDefault()" onclick="toggleTodasCompanias()" title="Ver el listado completo de compañías del catálogo"><i class="fa-solid fa-list"></i> Ver todas</button>
                             <input type="text" id="nueva-compania-cuit" placeholder="CUIT (Ej: 30-50000000-7)" style="max-width:175px;">
                             <input type="text" id="nueva-compania-web" placeholder="Web principal (https://...)" style="max-width:215px;">
                             <input type="text" id="nueva-compania-codigo" placeholder="Código de PAS" style="max-width:150px;">
                             <button type="submit" class="btn-primary btn-sm"><i class="fa-solid fa-plus"></i> Agregar Compañía</button>
                         </form>
-                        <p class="muted-text" style="font-size:0.75rem; margin:0.2rem 0 0.6rem;">Al escribir aparecen las 27 compañías del catálogo con su CUIT y web; elegila de la lista o escribí una nueva y cargala a mano.</p>
+                        <p class="muted-text" style="font-size:0.75rem; margin:0.2rem 0 0.6rem;">Al escribir aparecen las compañías del catálogo con su CUIT y web; tocá «Ver todas» para ver el listado completo, elegila o escribí una nueva y cargala a mano.</p>
 
                         <div class="companias-workspace">
                             <div class="companias-sidebar">
@@ -1304,6 +1305,22 @@
                     <button type="submit" class="btn-danger btn-sm"><i class="fa-solid fa-ban"></i> Confirmar Anulación</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- MODAL: CAMBIOS SIN GUARDAR EN COMPAÑÍA -->
+    <div id="modal-cambios-compania" class="modal hidden">
+        <div class="modal-content" style="max-width:460px;">
+            <div class="modal-header">
+                <h3><i class="fa-solid fa-triangle-exclamation"></i> Cambios sin guardar</h3>
+                <span class="close-btn" onclick="resolverSalidaCompania('seguir')">×</span>
+            </div>
+            <p style="margin:0.4rem 0 1rem;">Modificaste datos de <strong id="modal-cambios-comp-nombre"></strong> y todavía no los guardaste. ¿Qué querés hacer?</p>
+            <div class="modal-footer" style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:flex-end;">
+                <button type="button" class="btn-outline-dark btn-sm" onclick="resolverSalidaCompania('seguir')">Seguir editando</button>
+                <button type="button" class="btn-danger btn-sm" onclick="resolverSalidaCompania('descartar')">Salir sin guardar</button>
+                <button type="button" class="btn-primary btn-sm" onclick="resolverSalidaCompania('guardar')"><i class="fa-solid fa-floppy-disk"></i> Guardar y salir</button>
+            </div>
         </div>
     </div>
 

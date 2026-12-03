@@ -3486,3 +3486,21 @@ html[data-theme="dark"] .numero-hint.ok { color: #34d399; }
 .contacto-actions { display: flex; gap: 0.3rem; }
 .contacto-form input { flex: 1 1 150px; min-width: 0; }
 html[data-theme="dark"] .contacto-datos a { color: #8fbbef; }
+
+/* ---- Compañías: "Ver todas", gestiones y cambios sin guardar ---- */
+.compania-suggestions.is-all { max-height: 360px; min-width: 360px; }
+.compania-suggestions-head {
+    position: sticky;
+    top: 0;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg-main);
+    border-bottom: 1px solid var(--border-color);
+}
+.compania-suggestion-btn.is-added { cursor: default; opacity: 0.6; }
+.compania-suggestion-btn.is-added:hover { background: var(--bg-card, #ffffff); }
+.inline-gestiones-more { margin-top: 0.3rem; font-size: 0.72rem; color: var(--text-muted); }
+html[data-theme="dark"] .compania-suggestion-btn.is-added:hover { background: var(--bg-card); }
+.inline-gestiones-more .inline-link-toggle { display: inline; padding: 0; margin: 0; background: none; border: none; text-decoration: underline; cursor: pointer; font-size: inherit; }

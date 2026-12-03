@@ -547,6 +547,54 @@ let tempSiniestroGestiones = [];
 let tempClienteEtiquetas = [];
 let draftCbusPerfil = [];
 let draftExtraLinksCompania = [];
+
+// ---- Cambios sin guardar en los datos de una compañía ----
+let compDirty = false;
+let compDirtyName = null;
+let compSalidaContinuar = null;
+
+function isCompanyDataFieldId(id) {
+    if (!id) return false;
+    if (id.startsWith("extra-link-")) return true;
+    return id.startsWith("comp-") && id.endsWith("-input") && id !== "comp-nueva-nota-input";
+}
+
+document.addEventListener("input", (e) => {
+    const t = e.target;
+    if (!t || !isCompanyDataFieldId(t.id) || !t.closest("#view-companias")) return;
+    compDirty = true;
+    compDirtyName = selectedCompaniaView;
+});
+
+window.addEventListener("beforeunload", (e) => {
+    if (compDirty) {
+        e.preventDefault();
+        e.returnValue = "";
+    }
+});
+
+// Si hay cambios sin guardar pregunta qué hacer; si no, sigue directamente.
+function confirmarSalidaCompania(continuar) {
+    if (!compDirty) { continuar(); return; }
+    compSalidaContinuar = continuar;
+    const nombre = document.getElementById("modal-cambios-comp-nombre");
+    if (nombre) nombre.textContent = compDirtyName || "la compañía";
+    openModal("modal-cambios-compania");
+}
+
+function resolverSalidaCompania(accion) {
+    const continuar = compSalidaContinuar;
+    closeModal("modal-cambios-compania");
+    if (accion === "seguir") { compSalidaContinuar = null; return; }
+    if (accion === "guardar" && compDirtyName) {
+        guardarDatosCompania(compDirtyName, true);
+    }
+    compDirty = false;
+    compDirtyName = null;
+    draftExtraLinksCompania = [];
+    compSalidaContinuar = null;
+    if (continuar) continuar();
+}
 let draggedStickyNoteId = null;
 
 let agendaCurrentYear = new Date().getFullYear();
@@ -661,6 +709,11 @@ function onSiniestroPageSizeChange() {
 }
 
 function switchMainTab(tab) {
+    const viewComp = document.getElementById("view-companias");
+    if (compDirty && tab !== "companias" && viewComp && !viewComp.classList.contains("hidden")) {
+        confirmarSalidaCompania(() => switchMainTab(tab));
+        return;
+    }
     document.querySelectorAll(".nav-tab").forEach(btn => {
         btn.classList.toggle("active", btn.dataset.tab === tab);
     });
@@ -1431,6 +1484,8 @@ function onNuevaCompaniaInput() {
     const inp = document.getElementById("nueva-compania-nombre");
     const box = document.getElementById("nueva-compania-suggestions");
     if (!inp || !box) return;
+    box.dataset.mode = "filter";
+    box.classList.remove("is-all");
 
     const q = normalizeSearchText(inp.value);
     if (!q) {
@@ -1469,9 +1524,47 @@ function hideCompaniaSuggestions() {
     const box = document.getElementById("nueva-compania-suggestions");
     if (box) {
         box.classList.add("hidden");
+        box.classList.remove("is-all");
+        box.dataset.mode = "";
         box.innerHTML = "";
     }
 }
+
+// "Ver todas": muestra el catálogo completo de compañías (las que ya están agregadas figuran como tales)
+function toggleTodasCompanias() {
+    const box = document.getElementById("nueva-compania-suggestions");
+    if (!box) return;
+    if (!box.classList.contains("hidden") && box.dataset.mode === "all") {
+        hideCompaniaSuggestions();
+        return;
+    }
+    const yaAgregadas = new Set(DB.getCompanias().map(normalizeSearchText));
+    companiaSuggestionsActive = [...CATALOGO_COMPANIAS].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+    const disponibles = companiaSuggestionsActive.filter(c => !yaAgregadas.has(normalizeSearchText(c.nombre))).length;
+    box.innerHTML = `<div class="compania-suggestions-head">Catálogo completo: ${companiaSuggestionsActive.length} compañías (${disponibles} sin agregar)</div>` +
+        companiaSuggestionsActive.map((c, idx) => {
+            const agregada = yaAgregadas.has(normalizeSearchText(c.nombre));
+            return agregada
+                ? `<div class="compania-suggestion-btn is-added">
+                        <div><strong>${escapeHtml(c.nombre)}</strong><div class="muted-text" style="font-size:0.7rem;">CUIT: ${escapeHtml(c.cuit)}</div></div>
+                        <span class="muted-text" style="font-size:0.72rem;"><i class="fa-solid fa-check"></i> Ya agregada</span>
+                   </div>`
+                : `<button type="button" class="compania-suggestion-btn" onmousedown="event.preventDefault(); pickSuggestedCompania(${idx})">
+                        <div><strong>${escapeHtml(c.nombre)}</strong><div class="muted-text" style="font-size:0.7rem;">CUIT: ${escapeHtml(c.cuit)}</div></div>
+                        <a href="${escapeAttr(c.web)}" target="_blank" rel="noopener noreferrer" onmousedown="event.stopPropagation();" onclick="event.stopPropagation();" class="btn-secondary btn-xs" style="text-decoration:none;" title="Abrir web principal"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                   </button>`;
+        }).join("");
+    box.dataset.mode = "all";
+    box.classList.add("is-all");
+    box.classList.remove("hidden");
+}
+
+document.addEventListener("click", (e) => {
+    const box = document.getElementById("nueva-compania-suggestions");
+    if (!box || box.classList.contains("hidden") || box.dataset.mode !== "all") return;
+    if (e.target.closest(".nueva-compania-input-wrap") || e.target.closest("#btn-ver-todas-companias")) return;
+    hideCompaniaSuggestions();
+});
 
 function pickSuggestedCompania(idx) {
     const c = companiaSuggestionsActive[idx];
@@ -1484,6 +1577,10 @@ function pickSuggestedCompania(idx) {
 
 document.getElementById("form-nueva-compania").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (compDirty) {
+        confirmarSalidaCompania(() => document.getElementById("form-nueva-compania").requestSubmit());
+        return;
+    }
     const inputNombre = document.getElementById("nueva-compania-nombre");
     const inputCuit = document.getElementById("nueva-compania-cuit");
     const inputWeb = document.getElementById("nueva-compania-web");
@@ -1530,6 +1627,7 @@ function eliminarCompania(nombre) {
     const updated = DB.getCompanias().filter(c => c !== nombre);
     DB.saveAllCompanias(updated);
     DB.removeCompaniaMeta(nombre);
+    if (compDirtyName === nombre) { compDirty = false; compDirtyName = null; }
     if (currentCompanyFilter === nombre) currentCompanyFilter = "TODAS";
     if (selectedCompaniaView === nombre) selectedCompaniaView = updated[0] || null;
     draftExtraLinksCompania = [];
@@ -1643,6 +1741,21 @@ function onStickyDragEnd(ev) {
 }
 
 function renderCompaniasWorkspace() {
+    // Si hay datos sin guardar, se conservan lo escrito al volver a dibujar el panel
+    const snapshot = {};
+    if (compDirty && compDirtyName && compDirtyName === selectedCompaniaView) {
+        document.querySelectorAll("#view-companias input").forEach(el => {
+            if (isCompanyDataFieldId(el.id)) snapshot[el.id] = el.value;
+        });
+    }
+    renderCompaniasWorkspaceBase();
+    Object.entries(snapshot).forEach(([id, val]) => {
+        const el = document.getElementById(id);
+        if (el) el.value = val;
+    });
+}
+
+function renderCompaniasWorkspaceBase() {
     const listEl = document.getElementById("companias-cards-list");
     const panelEl = document.getElementById("compania-detail-panel");
     if (!listEl || !panelEl) return;
@@ -1668,9 +1781,13 @@ function renderCompaniasWorkspace() {
         btn.type = "button";
         btn.className = `compania-card-btn ${selectedCompaniaView === comp ? "active" : ""}`;
         btn.onclick = () => {
-            selectedCompaniaView = comp;
-            draftExtraLinksCompania = [];
-            renderCompaniasWorkspace();
+            if (comp === selectedCompaniaView) return;
+            confirmarSalidaCompania(() => {
+                selectedCompaniaView = comp;
+                draftExtraLinksCompania = [];
+                editingContactoId = null;
+                renderCompaniasWorkspace();
+            });
         };
         btn.innerHTML = `
             <div>
@@ -2007,7 +2124,7 @@ function guardarDraftExtraLink(compName, idx) {
     renderCompaniasWorkspace();
 }
 
-function guardarDatosCompania(compName) {
+function guardarDatosCompania(compName, silent = false) {
     const meta = DB.getCompaniasMetaMap()[compName] || defaultCompanyMeta(compName);
     meta.cuit = document.getElementById("comp-cuit-input")?.value.trim() || "";
     meta.web = document.getElementById("comp-web-input")?.value.trim() || "";
@@ -2035,9 +2152,11 @@ function guardarDatosCompania(compName) {
     draftExtraLinksCompania = [];
 
     DB.saveCompaniaMeta(compName, meta);
+    compDirty = false;
+    compDirtyName = null;
     renderCompaniasWorkspace();
     renderComisionesView();
-    alert("Datos de la compañía guardados.");
+    if (!silent) alert("Datos de la compañía guardados.");
 }
 
 function eliminarLinkInteres(compName, linkId) {
@@ -5529,6 +5648,24 @@ document.getElementById("search-siniestros").addEventListener("input", () => {
     renderSiniestros();
 });
 
+// Fecha/hora de una gestión ("dd/mm/aaaa hh:mm") a milisegundos, para ordenar
+function parseGestionFechaHora(str) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/.exec(String(str || "").trim());
+    if (!m) return 0;
+    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)).getTime();
+}
+
+// Las N gestiones más recientes (la más nueva primero)
+function getUltimasGestiones(gestiones, n = 3) {
+    return gestiones
+        .map((g, i) => ({ g, i, t: parseGestionFechaHora(g.fechaHora) }))
+        .sort((a, b) => (b.t - a.t) || (a.i - b.i))
+        .slice(0, n)
+        .map(x => x.g);
+}
+
+const SINIESTRO_DIAS_RELOJ = 7; // desde esta cantidad de días el siniestro muestra el reloj de días pendientes
+
 function toggleInlineSiniestroGestiones(siniestroId) {
     if (expandedSiniestroGestionesIds.has(siniestroId)) {
         expandedSiniestroGestionesIds.delete(siniestroId);
@@ -5712,13 +5849,16 @@ function renderSiniestros() {
         let gestionesInlineHtml = "";
         if (gestiones.length > 0) {
             const isOpen = expandedSiniestroGestionesIds.has(s.id);
+            const ultimas = getUltimasGestiones(gestiones, 3);
             const itemsHtml = isOpen
-                ? gestiones.map(g => `
+                ? ultimas.map(g => `
                     <div class="inline-gestion-line">
                         <span class="inline-gestion-date">[${escapeHtml(g.fechaHora)}]</span>
                         <span class="inline-gestion-desc">${escapeHtml(g.texto)}</span>
                     </div>
-                `).join("")
+                `).join("") + (gestiones.length > ultimas.length
+                    ? `<div class="inline-gestiones-more">Mostrando las últimas ${ultimas.length} de ${gestiones.length}. Para ver todas, <button type="button" class="inline-link-toggle" onclick="verHistorialSiniestro('${s.id}')">ingresá al siniestro</button>.</div>`
+                    : "")
                 : "";
 
             gestionesInlineHtml = `
@@ -5755,7 +5895,7 @@ function renderSiniestros() {
             <td><strong>#${escapeHtml(s.numero)}</strong></td>
             <td>
                 <div>${formatDate(s.fecha)}</div>
-                ${diasTranscurridos !== null ? `<div class="siniestro-dias-resaltado"><i class="fa-regular fa-hourglass-half"></i> ${diasTranscurridos} día(s)</div>` : ""}
+                ${(diasTranscurridos !== null && diasTranscurridos >= SINIESTRO_DIAS_RELOJ && !stInfo.closed) ? `<div class="siniestro-dias-resaltado" title="Días pendientes desde la fecha de carga"><i class="fa-regular fa-clock"></i> ${diasTranscurridos} días pendientes</div>` : ""}
             </td>
             <td>
                 <strong>${escapeHtml(s.clienteNombre)}</strong>
