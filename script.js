@@ -5449,7 +5449,11 @@ function normalizeIntegrityRow(row, compania, pagoDefault) {
 
     const apellidoRaw = get("apellido").replace(/\s+/g, " ").toUpperCase();
     const nombreRaw = get("nombre").replace(/\s+/g, " ").toUpperCase();
-    const { dni, esEmpresa } = interpretarDocumentoCliente(get("nuero documento", "numero documento", "nro documento"), `${apellidoRaw} ${nombreRaw}`);
+    // El DNI se toma tal cual viene en Nuero_documento (aunque sea un CUIL de 11 dígitos); solo un CUIT de empresa se formatea con guiones
+    const docRaw = get("nuero documento", "numero documento", "nro documento").replace(/\.0+$/, "");
+    const docInterp = interpretarDocumentoCliente(docRaw, `${apellidoRaw} ${nombreRaw}`);
+    const esEmpresa = docInterp.esEmpresa;
+    const dni = esEmpresa ? docInterp.dni : docRaw.replace(/\D/g, "");
     const nombreAsegurado = esEmpresa
         ? [apellidoRaw, nombreRaw].filter(Boolean).join(" ")
         : (nombreRaw ? `${apellidoRaw}, ${nombreRaw}` : apellidoRaw);
