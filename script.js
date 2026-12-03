@@ -5184,6 +5184,20 @@ function splitMarcaModelo(riesgo) {
     return idx < 0 ? { marca: txt, modelo: "" } : { marca: txt.slice(0, idx), modelo: txt.slice(idx + 1).trim() };
 }
 
+// Documento de un cliente a partir de DNI o CUIT (texto o número).
+// CUIT de empresa (30/33/34...) -> NN-NNNNNNNN-N, empresa. CUIT de persona (20/23/24/27...) -> se toma el DNI (8 dígitos del medio).
+function interpretarDocumentoCliente(raw, nombre) {
+    const digits = String(raw ?? "").replace(/\.0+$/, "").replace(/\D/g, "");
+    const nombreEsEmpresa = /(^|\s)(s\.?a\.?|s\.?r\.?l\.?|s\.?a\.?s\.?|s\.?c\.?a\.?)(\s|$)|empresa|sociedad|transport|comercio|consorcio|cooperativa|asociacion|fundacion/i.test(nombre || "");
+    if (digits.length === 11) {
+        const pref = digits.slice(0, 2);
+        const esCuitEmpresa = ["30", "33", "34"].includes(pref) || nombreEsEmpresa;
+        if (esCuitEmpresa) return { dni: `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}`, esEmpresa: true };
+        return { dni: digits.slice(2, 10).replace(/^0+/, ""), esEmpresa: false };
+    }
+    return { dni: digits, esEmpresa: nombreEsEmpresa };
+}
+
 function esFilaCarteraSanCristobal(row) {
     const keys = Object.keys(row).map(k => normalizeSearchText(k).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim());
     return keys.includes("cliente") && keys.some(k => k.includes("poliza")) && keys.includes("producto");
@@ -5205,10 +5219,8 @@ function normalizeSanCristobalRow(row, compania, pagoDefault) {
 
     const clienteRaw = get("cliente").replace(/\s+/g, " ");
     const docRaw = get("dni / cuit", "dni cuit", "dni", "cuit");
-    const docDigits = docRaw.replace(/\D/g, "");
-    const esEmpresa = docDigits.length === 11;
-    // CUIT de empresa: NN-NNNNNNNN-N ; DNI de persona: solo dígitos
-    const dni = esEmpresa ? `${docDigits.slice(0, 2)}-${docDigits.slice(2, 10)}-${docDigits.slice(10)}` : docDigits;
+    // CUIT de empresa: NN-NNNNNNNN-N ; persona: DNI (si viene con CUIT se toma el DNI del medio)
+    const { dni, esEmpresa } = interpretarDocumentoCliente(docRaw, clienteRaw);
 
     let apellido = "", primerNombre = "", nombreAsegurado = clienteRaw;
     if (!esEmpresa && clienteRaw.includes(",")) {
@@ -5273,7 +5285,137 @@ function normalizeSanCristobalRow(row, compania, pagoDefault) {
     };
 }
 
+// ---------- Importación específica: cartera vigente de Mercantil Andina ----------
+// Columnas: PÓLIZA, ASEGURADO ("APELLIDO NOMBRE"), DNI o CUIT, BIEN, DESDE, FIN (fin de vigencia)
+// BIEN = Marca + modelo + año + cobertura + patente, todo en una línea.
+const BIEN_PREFIJOS_TIPO = ["PICK UP", "JEEP", "CAMIONETA", "UTILITARIO", "FURGON", "MOTOCICLETA", "CICLOMOTOR", "CUATRICICLO"];
+
+function parseBienMercantil(bienRaw) {
+    let txt = String(bienRaw || "").replace(/\s+/g, " ").trim();
+    const out = { ramo: "", marca: "", modelo: "", anio: "", cobertura: "", patente: "", detalle: "", esVehiculo: false };
+    if (!txt) return out;
+
+    // Prefijo "RAMO: detalle" (ej. "MOTOVEHICULOS: MOTOCICLETA KELLER...", "ACC.PERSONALES: MEDICINA - ENFERMERO")
+    const mPref = txt.match(/^([^:]{3,30}):\s*(.*)$/);
+    if (mPref) {
+        const r = normalizeSearchText(mPref[1]);
+        txt = mPref[2];
+        if (r.includes("moto")) out.ramo = "Motovehículo";
+        else if (r.includes("acc") && r.includes("pers")) out.ramo = "Accidentes personales";
+        else if (r.includes("hogar") || r.includes("combinado")) out.ramo = "Combinado familiar";
+        else if (r.includes("comercio")) out.ramo = "Integral de comercio";
+        else if (r.includes("incendio")) out.ramo = "Incendio";
+        else if (r.includes("vida")) out.ramo = "Seguro de vida";
+        else if (r.includes("resp")) out.ramo = "Responsabilidad Civil";
+        else out.ramo = mPref[1].trim();
+        if (out.ramo !== "Motovehículo") { out.detalle = txt; return out; }
+    }
+
+    const tokens = txt.split(" ");
+    // Patente: último token con letras y números (ej. KMJ215, AA234UY, 123AMN, 101DJN364)
+    const last = tokens[tokens.length - 1];
+    if (/^[A-Z0-9]{5,9}$/i.test(last) && /\d/.test(last) && /[A-Za-z]/.test(last)) {
+        out.patente = last.toUpperCase();
+        tokens.pop();
+    }
+    // Año: último token de 4 dígitos 19xx / 20xx
+    let iAnio = -1;
+    tokens.forEach((t, i) => { if (/^(19|20)\d{2}$/.test(t)) iAnio = i; });
+    let antes = tokens;
+    if (iAnio >= 0) {
+        out.anio = tokens[iAnio];
+        out.cobertura = tokens.slice(iAnio + 1).join(" ").trim();
+        antes = tokens.slice(0, iAnio);
+    }
+    // Quitar tipo de vehículo del comienzo (PICK UP, JEEP, MOTOCICLETA...)
+    let again = true;
+    while (again && antes.length > 1) {
+        again = false;
+        const joined = antes.join(" ").toUpperCase();
+        const pref = BIEN_PREFIJOS_TIPO.find(p => joined.startsWith(p + " "));
+        if (pref) { antes = antes.slice(pref.split(" ").length); again = true; }
+    }
+    const upAntes = antes.join(" ").toUpperCase();
+    const multi = MARCAS_MULTIPALABRA.find(m => upAntes === m || upAntes.startsWith(m + " "));
+    if (multi) {
+        out.marca = multi;
+        out.modelo = antes.join(" ").slice(multi.length).trim();
+    } else {
+        out.marca = antes[0] || "";
+        out.modelo = antes.slice(1).join(" ").trim();
+    }
+    out.esVehiculo = true;
+    if (!out.ramo) out.ramo = "Automotor";
+    return out;
+}
+
+function esFilaCarteraMercantil(row) {
+    const keys = Object.keys(row).map(k => normalizeSearchText(k).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim());
+    return keys.includes("asegurado") && keys.includes("bien") && keys.some(k => k.startsWith("dni"));
+}
+
+function normalizeMercantilRow(row, compania, pagoDefault) {
+    const clean = (k) => normalizeSearchText(k).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+    const get = (...names) => {
+        const wanted = names.map(clean);
+        for (const [k, v] of Object.entries(row)) {
+            if (wanted.includes(clean(k))) {
+                const val = String(v ?? "").trim();
+                if (val && !/^(none|null|undefined)$/i.test(val)) return val;
+            }
+        }
+        return "";
+    };
+
+    const aseguradoRaw = get("asegurado").replace(/\s+/g, " ").toUpperCase();
+    const { dni, esEmpresa } = interpretarDocumentoCliente(get("dni o cuit", "dni cuit", "dni"), aseguradoRaw);
+
+    let apellido = "", primerNombre = "", nombreAsegurado = aseguradoRaw;
+    if (!esEmpresa) {
+        if (aseguradoRaw.includes(",")) {
+            const i = aseguradoRaw.indexOf(",");
+            apellido = aseguradoRaw.slice(0, i).trim();
+            primerNombre = aseguradoRaw.slice(i + 1).trim();
+        } else {
+            const partes = aseguradoRaw.split(" ");
+            apellido = partes[0];
+            primerNombre = partes.slice(1).join(" ");
+        }
+        nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+    }
+
+    const bien = parseBienMercantil(get("bien"));
+    return {
+        compania,
+        tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+        apellido: esEmpresa ? "" : apellido,
+        primerNombre: esEmpresa ? "" : primerNombre,
+        dni,
+        nombreAsegurado,
+        mail: "", telefono: "", domicilio: "",
+        numeroPoliza: String(get("poliza")).replace(/\.0+$/, ""),
+        ramo: bien.ramo || "Automotor",
+        esVehiculo: bien.esVehiculo,
+        esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(bien.ramo),
+        marca: bien.marca,
+        modelo: bien.modelo,
+        anio: bien.anio,
+        patente: bien.patente,
+        motor: "", chasis: "",
+        cobertura: bien.cobertura,
+        rubro: "", domicilioRiesgo: "",
+        detalleRiesgo: bien.detalle,
+        nota: "",
+        pago: pagoDefault,
+        inicioVigencia: parseExcelDateToIso(get("desde")) || getTodayIsoLocal(),
+        finVigencia: parseExcelDateToIso(get("fin")) || getTodayIsoLocal()
+    };
+}
+
 function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
+    if (normalizeSearchText(compania).includes("mercantil") && esFilaCarteraMercantil(row)) {
+        return normalizeMercantilRow(row, compania, pagoDefault);
+    }
     if (normalizeSearchText(compania).includes("cristobal") && esFilaCarteraSanCristobal(row)) {
         return normalizeSanCristobalRow(row, compania, pagoDefault);
     }
