@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mundo Pas - ERP Gestión de Seguros</title>
+    <meta name="color-scheme" content="light dark">
+    <!-- Aplica el modo elegido antes de pintar para evitar el parpadeo -->
+    <script>try{if(localStorage.getItem("mundopas_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}</script>
     <link rel="stylesheet" href="styles.css">
     <!-- Iconos -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
@@ -14,6 +17,7 @@
 
     <!-- PANTALLA DE LOGIN -->
     <div id="login-screen" class="login-container">
+        <button type="button" class="theme-toggle-btn theme-toggle-floating js-theme-toggle" onclick="toggleTheme()" title="Pasar a modo oscuro"><i class="fa-solid fa-moon"></i></button>
         <div class="login-box">
             <div class="logo-area">
                 <i class="fa-solid fa-shield-halved"></i>
@@ -73,6 +77,7 @@
                     </div>
                 </div>
 
+                <button type="button" class="theme-toggle-btn js-theme-toggle" onclick="toggleTheme()" title="Pasar a modo oscuro"><i class="fa-solid fa-moon"></i></button>
                 <span class="user-tag"><i class="fa-solid fa-user-tie"></i> Usuario: <strong id="current-user">pasprueba</strong></span>
                 <button id="btn-logout" class="btn-outline btn-sm"><i class="fa-solid fa-right-from-bracket"></i> Salir</button>
             </div>
@@ -213,7 +218,7 @@
                                     <div class="kpi-col-block">
                                         <div class="kpi-col-title">GESTIÓN</div>
                                         <button type="button" class="kpi-stat-row" onclick="applyQuickFilterFromPanel('PROXIMAS')">
-                                            <span>Próximas (30d)</span>
+                                            <span>Próximas (7d)</span>
                                             <strong id="kpi-proximas-count">0 ›</strong>
                                         </button>
                                         <button type="button" class="kpi-stat-row" onclick="applyQuickFilterFromPanel('EFECTIVO')">
@@ -227,6 +232,10 @@
                                         <button type="button" class="kpi-stat-row" onclick="applyQuickFilterFromPanel('COBRANZAS_HOY')">
                                             <span>Vencen hoy</span>
                                             <strong id="kpi-cobranzas-hoy-count">0 ›</strong>
+                                        </button>
+                                        <button type="button" class="kpi-stat-row" onclick="applyQuickFilterFromPanel('IMPAGAS')" title="Pólizas en efectivo con el cobro vencido y sin pago informado">
+                                            <span>Efectivo sin pago</span>
+                                            <strong id="kpi-impagas-count">0 ›</strong>
                                         </button>
                                     </div>
 
@@ -299,10 +308,16 @@
                                 <div class="quick-filters">
                                     <button type="button" class="chip-btn active" data-quick="TODAS" onclick="setQuickFilter('TODAS', this)">Todas</button>
                                     <button type="button" class="chip-btn" data-quick="PROXIMAS" onclick="setQuickFilter('PROXIMAS', this)">
-                                        <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer
+                                        <i class="fa-solid fa-hourglass-half"></i> Próximas a vencer (7 días)
                                     </button>
                                     <button type="button" class="chip-btn" data-quick="COBRANZAS_HOY" onclick="setQuickFilter('COBRANZAS_HOY', this)">
                                         <i class="fa-solid fa-bell"></i> Cobranzas hoy
+                                    </button>
+                                    <button type="button" class="chip-btn chip-btn-impagas" data-quick="IMPAGAS" onclick="setQuickFilter('IMPAGAS', this)" title="Efectivo, vencidas y sin pago informado: quién no pagó o qué pago falta informar">
+                                        <i class="fa-solid fa-circle-exclamation"></i> Efectivo sin pago <span id="chip-impagas-count" class="chip-count">0</span>
+                                    </button>
+                                    <button type="button" class="chip-btn" data-quick="NUMERO_ERROR" onclick="setQuickFilter('NUMERO_ERROR', this)" title="Pólizas cuyo número no respeta el formato de la compañía">
+                                        <i class="fa-solid fa-triangle-exclamation"></i> N° mal cargado <span id="chip-numero-error-count" class="chip-count chip-count-warn">0</span>
                                     </button>
                                 </div>
                                 <div class="sort-control">
@@ -570,6 +585,8 @@
                             </div>
                         </div>
 
+                        <div id="siniestro-poliza-filter-banner" class="filter-banner hidden"></div>
+
                         <div class="table-responsive">
                             <table class="policies-table">
                                 <thead>
@@ -768,92 +785,6 @@
             </div>
         </div>
 
-        <!-- GLOBO DE CHAT DEL BOT POLI (IZQUIERDA Y MOVIBLE EN RESPONSIVE) -->
-        <div id="poli-widget" class="poli-widget">
-            <div id="poli-chat-window" class="poli-chat-window hidden">
-                <div id="poli-drag-handle" class="poli-chat-header" title="Arrastrá para mover a Poli">
-                    <div class="poli-header-identity">
-                        <div class="poli-avatar-sm" aria-hidden="true">
-                            <img src="poli-avatar.jpg" alt="Poli" class="poli-avatar-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-                            <svg viewBox="0 0 80 80" width="40" height="40" style="display:none;">
-                                <circle cx="40" cy="40" r="38" fill="#5ce1e6"/>
-                                <path d="M18 32 L14 14 L30 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
-                                <path d="M62 32 L66 14 L50 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
-                                <ellipse cx="40" cy="44" rx="22" ry="19" fill="#fb923c" stroke="#1e293b" stroke-width="2.5"/>
-                                <path d="M22 48 Q40 62 58 48 Q54 61 40 62 Q26 61 22 48 Z" fill="#ffffff"/>
-                                <circle cx="32" cy="42" r="4" fill="#1e293b"/>
-                                <circle cx="48" cy="42" r="4" fill="#1e293b"/>
-                                <circle cx="30.8" cy="40.5" r="1.4" fill="#ffffff"/>
-                                <circle cx="46.8" cy="40.5" r="1.4" fill="#ffffff"/>
-                                <path d="M16 32 Q40 12 64 32" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
-                                <rect x="12" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
-                                <rect x="59" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
-                                <rect x="20" y="57" width="40" height="14" rx="3" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
-                            </svg>
-                        </div>
-                        <div>
-                            <strong>Poli</strong>
-                            <div class="poli-status-text">Busca y razona en todo el portal</div>
-                        </div>
-                    </div>
-                    <div class="poli-header-actions">
-                        <button type="button" class="poli-header-btn" onclick="resetPoliPosition()" title="Centrar posición">
-                            <i class="fa-solid fa-arrows-up-down-left-right"></i>
-                        </button>
-                        <button type="button" class="poli-header-btn" onclick="clearPoliChat()" title="Borrar mensajes">
-                            <i class="fa-solid fa-trash-can"></i>
-                        </button>
-                        <button type="button" class="poli-header-btn" onclick="togglePoliChat()" title="Minimizar chat">
-                            <i class="fa-solid fa-xmark"></i>
-                        </button>
-                    </div>
-                </div>
-
-                <div id="poli-chat-messages" class="poli-chat-messages"></div>
-
-                <div class="poli-quick-prompts">
-                    <button type="button" class="poli-chip" onclick="sendPoliQuick('resumen')">Resumen general</button>
-                    <button type="button" class="poli-chip" onclick="sendPoliQuick('siniestros')">Siniestros activos</button>
-                    <button type="button" class="poli-chip" onclick="sendPoliQuick('vencimientos')">Por vencer</button>
-                    <button type="button" class="poli-chip poli-chip-clear" onclick="clearPoliChat()">
-                        <i class="fa-solid fa-broom"></i> Borrar chat
-                    </button>
-                </div>
-
-                <form id="poli-chat-form" class="poli-chat-form" onsubmit="handlePoliSubmit(event)">
-                    <input type="text" id="poli-input" placeholder="Hablá con Poli: pedile datos, seguí el tema..." autocomplete="off">
-                    <button type="submit" class="btn-primary btn-xs" title="Enviar a Poli">
-                        <i class="fa-solid fa-paper-plane"></i>
-                    </button>
-                </form>
-            </div>
-
-            <button type="button" id="poli-fab" class="poli-fab" onclick="handlePoliFabClick()" title="Hablar o arrastrar a Poli">
-                <span class="poli-avatar-fab" aria-hidden="true">
-                    <img src="poli-avatar.jpg" alt="Poli" class="poli-fab-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-                    <svg viewBox="0 0 80 80" width="54" height="54" style="display:none;">
-                        <circle cx="40" cy="40" r="38" fill="#5ce1e6"/>
-                        <path d="M18 32 L14 14 L30 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
-                        <path d="M62 32 L66 14 L50 24 Z" fill="#f97316" stroke="#1e293b" stroke-width="2.5"/>
-                        <ellipse cx="40" cy="44" rx="22" ry="19" fill="#fb923c" stroke="#1e293b" stroke-width="2.5"/>
-                        <path d="M22 48 Q40 62 58 48 Q54 61 40 62 Q26 61 22 48 Z" fill="#ffffff"/>
-                        <circle cx="32" cy="42" r="4" fill="#1e293b"/>
-                        <circle cx="48" cy="42" r="4" fill="#1e293b"/>
-                        <circle cx="30.8" cy="40.5" r="1.4" fill="#ffffff"/>
-                        <circle cx="46.8" cy="40.5" r="1.4" fill="#ffffff"/>
-                        <path d="M16 32 Q40 12 64 32" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
-                        <rect x="12" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
-                        <rect x="59" y="29" width="9" height="17" rx="4.5" fill="#38bdf8" stroke="#1e293b" stroke-width="2"/>
-                        <path d="M37 47 L43 47 L40 50 Z" fill="#1e293b"/>
-                        <path d="M35 52 Q37.5 55 40 52 Q42.5 55 45 52" fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/>
-                        <rect x="18" y="56" width="44" height="15" rx="3" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
-                        <circle cx="67" cy="20" r="8" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
-                        <path d="M67 24 C64 21.5 63 18.5 65 17.5 C66.2 17 67 18 67 18 C67 18 67.8 17 69 17.5 C71 18.5 70 21.5 67 24 Z" fill="#f43f5e"/>
-                    </svg>
-                </span>
-                <span class="poli-fab-bubble">Hola, soy Poli!</span>
-            </button>
-        </div>
     </div>
 
     <!-- MODAL: NUEVO / EDITAR EVENTO DE AGENDA -->
@@ -1159,7 +1090,8 @@
                         <label>Compañía Aseguradora *</label>
                         <select id="pol-compania" required></select>
                         <label style="margin-top:0.5rem;">Número de Póliza *</label>
-                        <input type="text" id="pol-numero" required placeholder="Ej: 04-1234567">
+                        <input type="text" id="pol-numero" required placeholder="Número de póliza">
+                        <small id="pol-numero-hint" class="numero-hint hidden"></small>
                     </div>
 
                     <!-- Ramo de la póliza -->
