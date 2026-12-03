@@ -4934,15 +4934,16 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                         cliente.primerNombre = item.primerNombre;
                         touched = true;
                     }
-                    if (item.domicilio && item.domicilio !== cliente.domicilio) {
+                    // Datos de contacto: solo se completan si el asegurado no los tenía
+                    if (item.domicilio && !cliente.domicilio) {
                         cliente.domicilio = item.domicilio;
                         touched = true;
                     }
-                    if (item.telefono && item.telefono !== cliente.telefono) {
+                    if (item.telefono && !cliente.telefono) {
                         cliente.telefono = item.telefono;
                         touched = true;
                     }
-                    if (item.mail && item.mail !== cliente.mail) {
+                    if (item.mail && !cliente.mail) {
                         cliente.mail = item.mail;
                         touched = true;
                     }
@@ -5412,7 +5413,103 @@ function normalizeMercantilRow(row, compania, pagoDefault) {
     };
 }
 
+// ---------- Importación específica: cartera vigente de Integrity ("Consulta de pólizas") ----------
+// Desc_Seccion = ramo, Poliza (sin ceros iniciales), FechaVigencia = inicio, Fec_fin_contrato = fin,
+// Apellido + Nombre, Nuero_documento = DNI, Item = "MARCA-MODELO-[PATENTE]" en automotores y motos.
+function esFilaCarteraIntegrity(row) {
+    const keys = Object.keys(row).map(k => normalizeSearchText(k).replace(/[^a-z0-9]+/g, " ").trim());
+    return keys.includes("desc seccion") && keys.includes("poliza") && keys.includes("item") && keys.some(k => k.includes("documento"));
+}
+
+function parseItemIntegrity(itemRaw) {
+    const txt = String(itemRaw || "").replace(/\s+/g, " ").trim();
+    const mPat = txt.match(/\[([^\]]+)\]\s*$/);
+    if (!mPat) return { marca: "", modelo: "", patente: "" };
+    const antes = txt.slice(0, mPat.index).replace(/-+\s*$/, "").trim();
+    const i = antes.indexOf("-");
+    return {
+        marca: (i < 0 ? antes : antes.slice(0, i)).trim().toUpperCase(),
+        modelo: i < 0 ? "" : antes.slice(i + 1).trim(),
+        patente: mPat[1].trim().toUpperCase()
+    };
+}
+
+function normalizeIntegrityRow(row, compania, pagoDefault) {
+    const clean = (k) => normalizeSearchText(k).replace(/[^a-z0-9]+/g, " ").trim();
+    const get = (...names) => {
+        const wanted = names.map(clean);
+        for (const [k, v] of Object.entries(row)) {
+            if (wanted.includes(clean(k))) {
+                const val = String(v ?? "").trim();
+                if (val && !/^(none|null|undefined)$/i.test(val)) return val;
+            }
+        }
+        return "";
+    };
+
+    const apellidoRaw = get("apellido").replace(/\s+/g, " ").toUpperCase();
+    const nombreRaw = get("nombre").replace(/\s+/g, " ").toUpperCase();
+    const { dni, esEmpresa } = interpretarDocumentoCliente(get("nuero documento", "numero documento", "nro documento"), `${apellidoRaw} ${nombreRaw}`);
+    const nombreAsegurado = esEmpresa
+        ? [apellidoRaw, nombreRaw].filter(Boolean).join(" ")
+        : (nombreRaw ? `${apellidoRaw}, ${nombreRaw}` : apellidoRaw);
+
+    const secc = normalizeSearchText(get("desc seccion"));
+    let ramo;
+    if (secc.includes("moto")) ramo = "Motovehículo";
+    else if (secc.includes("auto")) ramo = "Automotor";
+    else if (secc.includes("accidentes")) ramo = "Accidentes personales";
+    else if (secc.includes("hogar") || secc.includes("combinado")) ramo = "Combinado familiar";
+    else if (secc.includes("comercio")) ramo = "Integral de comercio";
+    else if (secc.includes("incendio")) ramo = "Incendio";
+    else if (secc.includes("responsabilidad")) ramo = "Responsabilidad Civil";
+    else if (secc.includes("vida")) ramo = "Seguro de vida";
+    else if (secc.includes("tecnico")) ramo = "Seguro técnico";
+    else ramo = get("desc seccion") || "Automotor";
+
+    const esVehiculo = ramo === "Automotor" || ramo === "Motovehículo";
+    const item = esVehiculo ? parseItemIntegrity(get("item")) : { marca: "", modelo: "", patente: "" };
+
+    return {
+        compania,
+        tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+        apellido: esEmpresa ? "" : apellidoRaw,
+        primerNombre: esEmpresa ? "" : nombreRaw,
+        dni,
+        nombreAsegurado,
+        mail: get("mail cliente", "mail").toLowerCase(),
+        telefono: get("telefono cliente", "telefono").replace(/\s+/g, " "),
+        domicilio: "",
+        numeroPoliza: get("poliza").replace(/^0+/, ""),
+        ramo,
+        esVehiculo,
+        esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+        marca: item.marca,
+        modelo: item.modelo,
+        anio: "",
+        patente: item.patente,
+        motor: "", chasis: "",
+        cobertura: "",
+        rubro: "", domicilioRiesgo: "",
+        detalleRiesgo: "",
+        nota: "",
+        // F_pago: CUPONES = Efectivo; débito bancario; tarjetas (Visa, Mastercard, Naranja...)
+        pago: (() => {
+            const f = normalizeSearchText(get("f pago"));
+            if (f.includes("cupon") || f.includes("efectivo")) return "Efectivo";
+            if (f.includes("debito") || f.includes("cbu")) return "Débito automático (CBU)";
+            if (f.includes("tarjeta")) return "Tarjeta de crédito";
+            return pagoDefault;
+        })(),
+        inicioVigencia: parseExcelDateToIso(get("fechavigencia")) || getTodayIsoLocal(),
+        finVigencia: parseExcelDateToIso(get("fec fin contrato")) || getTodayIsoLocal()
+    };
+}
+
 function normalizeExcelRowToPolicySchema(row, compania, pagoDefault) {
+    if (normalizeSearchText(compania).includes("integrity") && esFilaCarteraIntegrity(row)) {
+        return normalizeIntegrityRow(row, compania, pagoDefault);
+    }
     if (normalizeSearchText(compania).includes("mercantil") && esFilaCarteraMercantil(row)) {
         return normalizeMercantilRow(row, compania, pagoDefault);
     }
