@@ -3540,3 +3540,10 @@ html[data-theme="dark"] .numero-alerta-icon { background: #35300f; color: #fbbf2
 }
 .distribucion-toggle:hover { text-decoration: underline; }
 html[data-theme="dark"] .distribucion-toggle { color: #8fbbef; }
+
+/* ---- Pólizas: filas más compactas ---- */
+.policies-table td { padding: 0.4rem 0.7rem; }
+.policies-table td .muted-text { font-size: 0.74rem; line-height: 1.25; }
+.pol-num-line { display: flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.pol-num-line .pol-iconos { margin-top: 0; gap: 0.25rem; }
+.pol-num-line .numero-alerta-icon, .pol-num-line .siniestro-icon-btn { width: 1.4rem; height: 1.4rem; font-size: 0.7rem; }

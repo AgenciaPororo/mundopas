@@ -2898,6 +2898,17 @@ function cuitTiene11Digitos(valor) {
     return String(valor || "").replace(/\D/g, "").length === 11;
 }
 
+// Cliente con más de tres pólizas anuladas por falta de pago
+function clienteTieneVariasAnuladasPorFaltaDePago(clienteId) {
+    const n = DB.getPolizas().filter(p =>
+        p.clienteId === clienteId && p.estado === "ANULADA" &&
+        normalizeSearchText(p.motivoAnulacion).includes("falta de pago")
+    ).length;
+    return n > 3;
+}
+
+const ETIQUETA_VARIAS_ANULADAS_HTML = `<span class="etiqueta-chip etiqueta-alerta" title="Tiene más de tres pólizas anuladas por falta de pago"><i class="fa-solid fa-ban"></i> Varias pólizas anuladas por falta de pago</span>`;
+
 function isClienteIncompleto(c) {
     return getFaltantesCliente(c).length > 0;
 }
@@ -3030,14 +3041,17 @@ function getFilteredClientesPage() {
         clientes = clientes.filter(c => (c.etiquetas || []).some(t => normalizeSearchText(t) === tagNorm));
     }
     if (term) {
+        // Solo: nombre, apellido, DNI/CUIT, patente y número de póliza
+        const polizasPorCliente = new Map();
+        DB.getPolizas().forEach(p => {
+            if (!polizasPorCliente.has(p.clienteId)) polizasPorCliente.set(p.clienteId, []);
+            polizasPorCliente.get(p.clienteId).push(p);
+        });
         clientes = clientes.filter(c =>
-            normalizeSearchText(c.nombre).includes(term) ||
-            normalizeSearchText(c.dni).includes(term) ||
-            normalizeSearchText(c.nota).includes(term) ||
-            normalizeSearchText(c.domicilio).includes(term) ||
-            normalizeSearchText(c.mail).includes(term) ||
-            normalizeSearchText(c.telefono).includes(term) ||
-            (c.etiquetas || []).some(t => normalizeSearchText(t).includes(term))
+            normalizeSearchText([c.nombre, c.razonSocial, c.apellido, c.dni].join(" ")).includes(term) ||
+            (polizasPorCliente.get(c.id) || []).some(p =>
+                normalizeSearchText(p.numero).includes(term) ||
+                normalizeSearchText((p.bien && p.bien.patente) || "").includes(term))
         );
     }
     return clientes;
@@ -3234,11 +3248,12 @@ function renderClientesPage() {
         const tipoBadge = c.tipoCliente === "EMPRESA"
             ? ` <span class="badge badge-info">Empresa</span>`
             : "";
-        const etiquetasHtml = (c.etiquetas && c.etiquetas.length > 0)
-            ? `<div class="etiquetas-chips-wrap">${c.etiquetas.map(tag => {
+        const variasAnuladas = clienteTieneVariasAnuladasPorFaltaDePago(c.id);
+        const etiquetasHtml = ((c.etiquetas && c.etiquetas.length > 0) || variasAnuladas)
+            ? `<div class="etiquetas-chips-wrap">${(c.etiquetas || []).map(tag => {
                 const isAlert = normalizeSearchText(tag).includes("no paga") || normalizeSearchText(tag).includes("moros");
                 return `<span class="etiqueta-chip ${isAlert ? "etiqueta-alerta" : ""}"><i class="fa-solid fa-tag"></i> ${escapeHtml(tag)}</span>`;
-            }).join("")}</div>`
+            }).join("")}${variasAnuladas ? ETIQUETA_VARIAS_ANULADAS_HTML : ""}</div>`
             : "";
         const estadoHtml = faltantes.length > 0
             ? `<div style="margin-top:0.2rem;"><span class="badge badge-warn"><i class="fa-solid fa-triangle-exclamation"></i> Incompleto — Falta: ${faltantes.join(", ")}</span></div>`
@@ -4486,10 +4501,8 @@ function getFilteredPolizasList() {
     if (term) {
         list = list.filter(p => {
             const b = p.bien || {};
-            const hay = [
-                p.clienteNombre, p.clienteDni, p.numero, p.compania, p.ramo, p.pago, p.nota, p.notaCobranza,
-                b.patente, b.marca, b.modelo, b.motor, b.chasis, b.cobertura, b.rubro, b.domicilio, b.detalle
-            ].map(normalizeSearchText).join(" ");
+            // Solo: nombre, apellido, DNI/CUIT, patente y número de póliza
+            const hay = [p.clienteNombre, p.clienteDni, p.numero, b.patente].map(normalizeSearchText).join(" ");
             return hay.includes(term);
         });
     }
@@ -4591,10 +4604,6 @@ function renderPolizas() {
             : "";
         const iconosPolizaHtml = (numAlertHtml || siniestroBadge) ? `<div class="pol-iconos">${numAlertHtml}${siniestroBadge}</div>` : "";
 
-        const origenBadge = p.origen === "EXCEL"
-            ? `<span class="badge badge-info" style="margin-top:0.2rem;">Excel</span>`
-            : `<span class="badge badge-manual" style="margin-top:0.2rem;">Manual</span>`;
-
         const renuevaParent = p.renuevaDeId ? polizasById.get(p.renuevaDeId) : null;
         const hiloHtml = renuevaParent
             ? `<div class="muted-text" style="font-size:0.7rem; margin-top:0.2rem;"><i class="fa-solid fa-link"></i> Renueva #${escapeHtml(renuevaParent.numero)}</div>`
@@ -4613,11 +4622,12 @@ function renderPolizas() {
         }
 
         const notaHtml = p.nota ? `<div class="note-preview"><i class="fa-regular fa-note-sticky"></i> ${escapeHtml(p.nota)}</div>` : "";
-        const cliTagsHtml = (cliObj && Array.isArray(cliObj.etiquetas) && cliObj.etiquetas.length > 0)
-            ? `<div class="etiquetas-chips-wrap">${cliObj.etiquetas.map(tag => {
+        const variasAnuladasPol = !!cliObj && clienteTieneVariasAnuladasPorFaltaDePago(cliObj.id);
+        const cliTagsHtml = (cliObj && ((Array.isArray(cliObj.etiquetas) && cliObj.etiquetas.length > 0) || variasAnuladasPol))
+            ? `<div class="etiquetas-chips-wrap">${(cliObj.etiquetas || []).map(tag => {
                 const isAlert = normalizeSearchText(tag).includes("no paga") || normalizeSearchText(tag).includes("moros");
                 return `<span class="etiqueta-chip ${isAlert ? "etiqueta-alerta" : ""}"><i class="fa-solid fa-tag"></i> ${escapeHtml(tag)}</span>`;
-            }).join("")}</div>`
+            }).join("")}${variasAnuladasPol ? ETIQUETA_VARIAS_ANULADAS_HTML : ""}</div>`
             : "";
         const checked = selectedPolizaIds.has(p.id) ? "checked" : "";
 
@@ -4627,9 +4637,7 @@ function renderPolizas() {
                 <input type="checkbox" ${checked} onchange="togglePolizaSelection('${p.id}', this.checked)">
             </td>
             <td>
-                <strong>#${escapeHtml(p.numero)}</strong>
-                <div>${origenBadge}</div>
-                ${iconosPolizaHtml}
+                <div class="pol-num-line"><strong>#${escapeHtml(p.numero)}</strong>${iconosPolizaHtml}</div>
                 ${hiloHtml}
             </td>
             <td>
@@ -4695,9 +4703,10 @@ function verDetalle(id) {
         bienHtml = `<p><strong>Detalle del Riesgo:</strong> ${escapeHtml(b.detalle || "-")}</p>`;
     }
 
-    const anulacionHtml = stVigencia === "ANULADA"
+    const origenDetalleHtml = `<p><strong>Carga:</strong> ${p.origen === "EXCEL" ? "Por Excel" : "Manual"}</p>`;
+    const anulacionHtml = (stVigencia === "ANULADA"
         ? `<p style="color:#b91c1c;"><strong>Anulada:</strong> ${escapeHtml(p.motivoAnulacion || "Sin motivo")} el ${formatDate(p.fechaAnulacion)}</p>`
-        : `<p><strong>Estado de vigencia:</strong> ${stVigencia}</p>`;
+        : `<p><strong>Estado de vigencia:</strong> ${stVigencia}</p>`) + origenDetalleHtml;
 
     const isEfectivo = normalizeSearchText(p.pago).includes("efectivo");
     const historialPagos = Array.isArray(p.historialPagos) ? p.historialPagos : [];
