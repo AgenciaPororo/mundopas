@@ -4875,27 +4875,19 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 return;
             }
 
-            // Formatos con lector específico que se reconocen por sus columnas
-            const esHolando = esFormatoCarteraHolando(rawRows, compania);
-            const esMapfre = !esHolando && esFormatoCarteraMapfre(rawRows);
-            const esSegurometal = !esHolando && !esMapfre && esFormatoCarteraSegurometal(rawRows);
-            const esBbva = !esHolando && !esMapfre && !esSegurometal && esFormatoCarteraBbva(rawRows);
-            const esRioUruguay = !esHolando && !esMapfre && !esSegurometal && !esBbva && esFormatoCarteraRioUruguay(rawRows);
-            const esAllianz = !esHolando && !esMapfre && !esSegurometal && !esBbva && !esRioUruguay && esFormatoCarteraAllianz(rawRows);
-            const esPrevinca = !esHolando && !esMapfre && !esSegurometal && !esBbva && !esRioUruguay && !esAllianz && esFormatoCarteraPrevinca(rawRows);
-            const formatoDetectado = esHolando
-                ? { nombre: "La Holando", clave: "holando" }
-                : esMapfre
-                    ? { nombre: "Mapfre", clave: "mapfre" }
-                    : esSegurometal
-                        ? { nombre: "Segurometal", clave: "segurometal" }
-                        : esBbva
-                            ? { nombre: "BBVA Seguros", clave: "bbva" }
-                            : esRioUruguay
-                                ? { nombre: "Río Uruguay", clave: "uruguay" }
-                                : esAllianz
-                                    ? { nombre: "Allianz", clave: "allianz" }
-                                    : (esPrevinca ? { nombre: "Previnca", clave: "previnca" } : null);
+            // Formatos con lector específico que se reconocen por sus columnas (se prueban en este orden)
+            const FORMATOS_CARTERA = [
+                { nombre: "La Holando", clave: "holando", detecta: r => esFormatoCarteraHolando(r, compania), leer: r => parseCarteraHolando(r, compania, pagoDefault), agrupa: "endoso" },
+                { nombre: "Mapfre", clave: "mapfre", detecta: esFormatoCarteraMapfre, leer: r => r.map(x => normalizeMapfreRow(x, compania, pagoDefault)),
+                  aviso: "las pólizas se cargaron sin fechas de vigencia (el archivo solo trae el próximo vencimiento). Completalas desde Editar." },
+                { nombre: "Segurometal", clave: "segurometal", detecta: esFormatoCarteraSegurometal, leer: r => parseCarteraSegurometal(r, compania, pagoDefault), agrupa: "suplemento" },
+                { nombre: "BBVA Seguros", clave: "bbva", detecta: esFormatoCarteraBbva, leer: r => parseCarteraBbva(r, compania, pagoDefault), agrupa: "suplemento" },
+                { nombre: "Río Uruguay", clave: "uruguay", detecta: esFormatoCarteraRioUruguay, leer: r => parseCarteraRioUruguay(r, compania, pagoDefault), agrupa: "endoso" },
+                { nombre: "Allianz", clave: "allianz", detecta: esFormatoCarteraAllianz, leer: r => parseCarteraAllianz(r, compania, pagoDefault), agrupa: "endoso" },
+                { nombre: "Previnca", clave: "previnca", detecta: esFormatoCarteraPrevinca, leer: r => parseCarteraPrevinca(r, compania, pagoDefault) },
+                { nombre: "Zurich", clave: "zurich", detecta: esFormatoCarteraZurich, leer: r => parseCarteraZurich(r, compania, pagoDefault), agrupa: "endoso y vehículo" }
+            ];
+            const formatoDetectado = FORMATOS_CARTERA.find(f => f.detecta(rawRows)) || null;
             if (formatoDetectado && !normalizeSearchText(compania).includes(formatoDetectado.clave)) {
                 const seguir = confirm(
                     `El archivo tiene el formato de cartera de ${formatoDetectado.nombre}, pero elegiste "${compania}" como compañía.\n\n` +
@@ -4903,30 +4895,16 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 );
                 if (!seguir) return;
             }
-            const normalizedRows = esHolando
-                ? parseCarteraHolando(rawRows, compania, pagoDefault)
-                : esMapfre
-                    ? rawRows.map(r => normalizeMapfreRow(r, compania, pagoDefault))
-                    : esSegurometal
-                        ? parseCarteraSegurometal(rawRows, compania, pagoDefault)
-                        : esBbva
-                            ? parseCarteraBbva(rawRows, compania, pagoDefault)
-                            : esRioUruguay
-                                ? parseCarteraRioUruguay(rawRows, compania, pagoDefault)
-                                : esAllianz
-                                    ? parseCarteraAllianz(rawRows, compania, pagoDefault)
-                                    : esPrevinca
-                                        ? parseCarteraPrevinca(rawRows, compania, pagoDefault)
-                                        : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
-            const notaFormato = esHolando
-                ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
-                  `De cada póliza se tomó el último endoso.`
-                : esMapfre
-                    ? `\n\nFormato Mapfre: las pólizas se cargaron sin fechas de vigencia (el archivo solo trae el próximo vencimiento). ` +
-                      `Completalas desde Editar.`
-                    : (esSegurometal || esBbva || esRioUruguay || esAllianz) && rawRows.length !== normalizedRows.length
-                        ? `\n\nFormato ${esBbva ? "BBVA Seguros" : esRioUruguay ? "Río Uruguay" : esAllianz ? "Allianz" : "Segurometal"}: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
-                          `De cada póliza se tomó el último ${(esRioUruguay || esAllianz) ? "endoso" : "suplemento"}.`
+            const normalizedRows = formatoDetectado
+                ? formatoDetectado.leer(rawRows)
+                : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+            const notaFormato = !formatoDetectado
+                ? ""
+                : formatoDetectado.aviso
+                    ? `\n\nFormato ${formatoDetectado.nombre}: ${formatoDetectado.aviso}`
+                    : formatoDetectado.agrupa && rawRows.length !== normalizedRows.length
+                        ? `\n\nFormato ${formatoDetectado.nombre}: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s) ` +
+                          `(el archivo repite cada póliza por ${formatoDetectado.agrupa}).`
                         : "";
             const validRows = normalizedRows.filter(item => {
                 const nom = normalizeSearchText(item.nombreAsegurado);
@@ -5285,7 +5263,14 @@ function separarMarcaModeloHolando(riesgo) {
 }
 
 function esNombreDeEmpresa(nombre) {
-    const tokens = normalizeSearchText(nombre).replace(/\./g, "").split(/[\s,]+/).filter(Boolean);
+    const sueltos = normalizeSearchText(nombre).replace(/\./g, " ").split(/[\s,]+/).filter(Boolean);
+    // Letras sueltas seguidas se juntan: "S A S" → "sas", "S R L" → "srl" ("MAC-CAM S. A. S.", "SANATORIO BRITANICO S A")
+    const tokens = [];
+    sueltos.forEach((t, i) => {
+        if (t.length === 1 && i > 0 && sueltos[i - 1].length === 1 && tokens.length) tokens[tokens.length - 1] += t;
+        else tokens.push(t);
+    });
+    normalizeSearchText(nombre).replace(/\./g, "").split(/[\s,]+/).filter(Boolean).forEach(t => tokens.push(t));
     const marcas = ["sa", "srl", "sas", "sca", "sh", "sociedad", "anonima", "cooperativa", "coop",
                     "asociacion", "consorcio", "fundacion", "grupo", "ltda", "cia", "compania",
                     "hnos", "hermanos", "secc"]; // "SCATOLARO HNOS. S.H.", "MAGNO LOG S. CAP I SECC IV"
@@ -6022,6 +6007,116 @@ function parseCarteraPrevinca(rows, compania, pagoDefault) {
             anulada,
             motivoAnulacion: anulada ? `${estadoTxt} en Previnca` : "",
             fechaAnulacion: ""
+        };
+    });
+}
+
+// ------------------------------------------------------------------
+// FORMATO "Informe de Producción - Cartera Vigente" DE ZURICH (.txt separado por tabulaciones)
+// Se toman: Producto (ramo), Poliza, Asegurado (APELLIDO, NOMBRE), Domicilio, Telefono,
+// Fecha Desde / Fecha Hasta (vigencia), Marca, Modelo, Año, Patente, Motor, Chasis y Cobertura.
+// Cada póliza aparece una vez por endoso (refacturación mensual) y, en flotas, una vez por vehículo (Item).
+// ------------------------------------------------------------------
+function esFormatoCarteraZurich(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    return ["producto", "poliza", "asegurado", "fecha desde", "fecha hasta", "patente", "cobertura", "item"]
+        .every(k => keys.includes(k));
+}
+
+// Producto "618 - COMB. FAMILIAR ESPECIAL" → ramo del sistema
+function ramoZurich(producto, seccion, esFlota) {
+    const sec = String(seccion || "").replace(/\D/g, "").replace(/^0+/, "");
+    if (sec === "12") return "Granizo"; // productos agrícolas: "6% NO DED Tradicional", "GRANIZO FCIA 10%", "STD Standard"
+    const desc = String(producto || "").replace(/^\s*\d+\s*-\s*/, "").trim();
+    const t = ` ${normalizeSearchText(desc).replace(/[^a-z0-9]+/g, " ")} `;
+    if (/ automotor/.test(t)) return esFlota ? "Flota" : "Automotor";
+    if (/ (comb|combinado|hogar) /.test(t)) return "Combinado familiar";
+    if (/ consorcio /.test(t)) return "Consorcio";
+    if (/ (rc|responsabilidad civil) /.test(t)) return "Responsabilidad Civil";
+    return ramoDesdeDescripcionBbva(desc);
+}
+
+function parseCarteraZurich(rows, compania, pagoDefault) {
+    const get = (row, nombre) => segurometalValores(row, nombre)[0] || "";
+
+    // 1) Agrupar por póliza: filas del último endoso (todos sus ítems) + rango total de vigencia
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        const numero = get(row, "poliza").replace(/\.0+$/, "");
+        if (!numero || !get(row, "asegurado")) return;
+        const endoso = Number(get(row, "endoso")) || 0;
+        const desde = parseExcelDateToIso(get(row, "fecha desde"));
+        const hasta = parseExcelDateToIso(get(row, "fecha hasta"));
+        let p = porPoliza.get(numero);
+        if (!p) { p = { endoso, filas: [], desdeMin: desde, hastaMax: hasta }; porPoliza.set(numero, p); }
+        if (desde && (!p.desdeMin || desde < p.desdeMin)) p.desdeMin = desde;
+        if (hasta && (!p.hastaMax || hasta > p.hastaMax)) p.hastaMax = hasta;
+        if (endoso > p.endoso) { p.endoso = endoso; p.filas = []; }
+        if (endoso === p.endoso) p.filas.push(row);
+    });
+
+    // 2) Estructura estándar de importación
+    return Array.from(porPoliza.entries()).map(([numero, { filas, desdeMin, hastaMax }]) => {
+        const vigentes = filas.filter(r => !/no vigente/i.test(get(r, "estado item")));
+        const items = vigentes.length ? vigentes : filas;
+        const row = items[0];
+
+        const nombreArchivo = get(row, "asegurado").replace(/\s+/g, " ").toUpperCase();
+        const esEmpresa = esNombreDeEmpresa(nombreArchivo) ||
+            ["30", "33", "34"].includes(get(row, "cuit").replace(/\D/g, "").slice(0, 2));
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo;
+        if (!esEmpresa) {
+            const sep = separarApellidoNombre(nombreArchivo);
+            apellido = sep.apellido;
+            primerNombre = sep.nombre;
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const esFlota = /^s/i.test(get(row, "flota")) || items.length > 1;
+        const producto = get(row, "producto");
+        const ramo = ramoZurich(producto, get(row, "seccion"), esFlota);
+        const esVehiculo = ["Automotor", "Motovehículo", "Flota"].includes(ramo);
+
+        // Flota: el ERP guarda un vehículo por póliza; el resto queda listado en el detalle del riesgo
+        const detalleFlota = esVehiculo && items.length > 1
+            ? `Flota: ${items.length} vehículos — ` + items.map(r =>
+                `${get(r, "marca")} ${get(r, "modelo")}${get(r, "patente") ? ` (${get(r, "patente")})` : ""}`.trim()
+              ).join("; ")
+            : "";
+        const telefono = get(row, "telefono");
+
+        return {
+            compania,
+            tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+            apellido,
+            primerNombre,
+            dni: "",
+            nombreAsegurado,
+            mail: "",
+            telefono: /^0+$/.test(telefono) ? "" : telefono,
+            domicilio: get(row, "domicilio").replace(/\s+/g, " "),
+            numeroPoliza: numero,
+            ramo,
+            esVehiculo,
+            esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio", "Consorcio"].includes(ramo),
+            marca: esVehiculo ? get(row, "marca") : "",
+            modelo: esVehiculo ? get(row, "modelo") : "",
+            anio: esVehiculo ? get(row, "año") : "",
+            patente: esVehiculo ? get(row, "patente") : "",
+            motor: esVehiculo ? get(row, "motor") : "",
+            chasis: esVehiculo ? get(row, "chasis") : "",
+            cobertura: get(row, "cobertura"),
+            rubro: "", domicilioRiesgo: "",
+            // Fuera de autos, el nombre del producto queda como detalle (ej. "6% NO DED Tradicional")
+            detalleRiesgo: detalleFlota || (esVehiculo ? "" : producto.replace(/^\s*\d+\s*-\s*/, "")),
+            nota: "",
+            pago: pagoDefault,
+            inicioVigencia: desdeMin || getTodayIsoLocal(),
+            finVigencia: hastaMax || getTodayIsoLocal()
         };
     });
 }
