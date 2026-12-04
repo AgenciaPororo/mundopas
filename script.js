@@ -211,7 +211,7 @@ const CATALOGO_COMPANIAS = [
     { nombre: "Allianz Argentina", cuit: "30-50003721-7", web: "https://www.allianz.com.ar/" },
     { nombre: "Asociart ART", cuit: "30-68627333-0", web: "https://www.asociart.com.ar/" },
     { nombre: "ATM Seguros", cuit: "30-69940815-4", web: "https://atmseguros.com.ar/" },
-    { nombre: "BBVA Seguros", cuit: "30-50006423-0", web: "https://www.bbvaseguros.com.ar/" },
+    { nombre: "BBVA Seguros Argentina S.A.", cuit: "30-50006423-0", web: "https://www.bbvaseguros.com.ar/" },
     { nombre: "Berkley International Seguros", cuit: "30-50003578-8", web: "https://www.berkley.com.ar/" },
     { nombre: "Cooperación Seguros", cuit: "30-50004717-4", web: "https://www.cooperacionseguros.com.ar/" },
     { nombre: "Experta Seguros", cuit: "30-68715616-8", web: "https://www.experta.com.ar/" },
@@ -233,6 +233,7 @@ const CATALOGO_COMPANIAS = [
     { nombre: "Río Uruguay Seguros", cuit: "30-50006171-1", web: "https://www.rus.com.ar/" },
     { nombre: "San Cristóbal Seguros", cuit: "34-50004533-9", web: "https://www.sancristobal.com.ar/" },
     { nombre: "Sancor Seguros", cuit: "30-50004946-0", web: "https://www.sancorseguros.com.ar/" },
+    { nombre: "Segurometal Cooperativa de Seguros Ltda.", cuit: "30-50005536-3", web: "https://segurometal.com/" },
     { nombre: "Triunfo Seguros", cuit: "30-50006577-6", web: "https://triunfoseguros.com/" },
     { nombre: "Zurich Argentina", cuit: "30-50004977-0", web: "https://www.zurich.com.ar/" }
 ];
@@ -4853,7 +4854,11 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
     reader.onload = function (evt) {
         try {
             const data = new Uint8Array(evt.target.result);
-            const workbook = XLSX.read(data, { type: "array", cellDates: false });
+            // Los .csv (ej. cartera de BBVA) se leen con un lector propio: separador ";" o ",",
+            // acentos de Windows y fechas día/mes que no deben convertirse.
+            const workbook = esArchivoCsv(file, data)
+                ? leerCsvComoWorkbook(data)
+                : XLSX.read(data, { type: "array", cellDates: false });
 
             let rawRows = [];
             for (const sheetName of workbook.SheetNames) {
@@ -4873,9 +4878,15 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             // Formatos con lector específico que se reconocen por sus columnas
             const esHolando = esFormatoCarteraHolando(rawRows, compania);
             const esMapfre = !esHolando && esFormatoCarteraMapfre(rawRows);
+            const esSegurometal = !esHolando && !esMapfre && esFormatoCarteraSegurometal(rawRows);
+            const esBbva = !esHolando && !esMapfre && !esSegurometal && esFormatoCarteraBbva(rawRows);
             const formatoDetectado = esHolando
                 ? { nombre: "La Holando", clave: "holando" }
-                : (esMapfre ? { nombre: "Mapfre", clave: "mapfre" } : null);
+                : esMapfre
+                    ? { nombre: "Mapfre", clave: "mapfre" }
+                    : esSegurometal
+                        ? { nombre: "Segurometal", clave: "segurometal" }
+                        : (esBbva ? { nombre: "BBVA Seguros", clave: "bbva" } : null);
             if (formatoDetectado && !normalizeSearchText(compania).includes(formatoDetectado.clave)) {
                 const seguir = confirm(
                     `El archivo tiene el formato de cartera de ${formatoDetectado.nombre}, pero elegiste "${compania}" como compañía.\n\n` +
@@ -4887,14 +4898,21 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 ? parseCarteraHolando(rawRows, compania, pagoDefault)
                 : esMapfre
                     ? rawRows.map(r => normalizeMapfreRow(r, compania, pagoDefault))
-                    : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+                    : esSegurometal
+                        ? parseCarteraSegurometal(rawRows, compania, pagoDefault)
+                        : esBbva
+                            ? parseCarteraBbva(rawRows, compania, pagoDefault)
+                            : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
             const notaFormato = esHolando
                 ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
                   `De cada póliza se tomó el último endoso.`
                 : esMapfre
                     ? `\n\nFormato Mapfre: las pólizas se cargaron sin fechas de vigencia (el archivo solo trae el próximo vencimiento). ` +
                       `Completalas desde Editar.`
-                    : "";
+                    : (esSegurometal || esBbva) && rawRows.length !== normalizedRows.length
+                        ? `\n\nFormato ${esBbva ? "BBVA Seguros" : "Segurometal"}: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
+                          `De cada póliza se tomó el último suplemento.`
+                        : "";
             const validRows = normalizedRows.filter(item => {
                 const nom = normalizeSearchText(item.nombreAsegurado);
                 const pol = normalizeSearchText(item.numeroPoliza);
@@ -5189,6 +5207,12 @@ function extractSheetRowsAutoHeader(worksheet) {
         rawHeaders.forEach((h, idx) => {
             obj[h] = rowArr[idx] !== undefined ? rowArr[idx] : "";
         });
+        // Columnas en su orden original (incluye encabezados repetidos, ej. Segurometal trae dos "Asegurado").
+        // No enumerable: no cambia lo que ven los demás lectores.
+        Object.defineProperty(obj, "__columnas", {
+            value: rawHeaders.map((h, idx) => [h, rowArr[idx] !== undefined ? rowArr[idx] : ""]),
+            enumerable: false
+        });
         dataRows.push(obj);
     }
 
@@ -5412,6 +5436,296 @@ function normalizeMapfreRow(row, compania, pagoDefault) {
         inicioVigencia: "",
         finVigencia: ""
     };
+}
+
+// ------------------------------------------------------------------
+// FORMATO "ExportWWPOLINDI" DE SEGUROMETAL (.xls)
+// Columnas: Rama | Póliza | Supl. | Asegurado | Asegurado | F.Emisión | Vig. desde | Vig. hasta | Estado | ...
+//           | Póliza Anterior | Póliza Posterior
+// Se toman: Rama (ramo), Póliza, Asegurado, Vig. desde y Vig. hasta.
+// "Asegurado" viene dos veces (número de cliente y nombre): se usa la que tiene el nombre.
+// Si una póliza aparece varias veces (suplementos), se toma el último suplemento.
+// ------------------------------------------------------------------
+function segurometalValores(row, nombre) {
+    const buscada = mapfreClave(nombre);
+    const columnas = Array.isArray(row.__columnas) ? row.__columnas : Object.entries(row);
+    return columnas
+        .filter(([k]) => mapfreClave(k) === buscada)
+        .map(([, v]) => String(v ?? "").replace(/\s+/g, " ").trim())
+        .filter(v => v && !/^(none|null|undefined)$/i.test(v));
+}
+
+function esFormatoCarteraSegurometal(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    return ["rama", "poliza", "asegurado", "vig desde", "vig hasta"].every(k => keys.includes(k));
+}
+
+function nombreAseguradoSegurometal(row) {
+    const candidatos = segurometalValores(row, "asegurado")
+        .map(v => quitarCodigoInicial(v))
+        .filter(v => /[a-zñáéíóú]/i.test(v) && !/^[a-z]?\d[\d.\-\/ ]*$/i.test(v));
+    return candidatos.sort((a, b) => b.length - a.length)[0] || "";
+}
+
+function ramoSegurometal(rawRama) {
+    const sinCodigo = quitarCodigoInicial(rawRama);
+    if (!sinCodigo) return "";
+    if (/^\d+$/.test(sinCodigo)) return `Ramo ${sinCodigo}`;
+    return mapExcelRamo(sinCodigo, "", "", "", "");
+}
+
+function parseCarteraSegurometal(rows, compania, pagoDefault) {
+    // 1) Una póliza por número: la del último suplemento (o la de vigencia más nueva)
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        const numero = (segurometalValores(row, "poliza")[0] || "").replace(/\.0+$/, "");
+        if (!numero || !nombreAseguradoSegurometal(row)) return;
+        const supl = Number(segurometalValores(row, "supl")[0]) || 0;
+        const desde = parseExcelDateToIso(segurometalValores(row, "vig desde")[0]);
+        const prev = porPoliza.get(numero);
+        if (!prev || supl > prev.supl || (supl === prev.supl && desde > prev.desde)) {
+            porPoliza.set(numero, { row, supl, desde });
+        }
+    });
+
+    // 2) Estructura estándar de importación
+    return Array.from(porPoliza.entries()).map(([numero, { row }]) => {
+        const nombreArchivo = nombreAseguradoSegurometal(row).toUpperCase();
+        const esEmpresa = esNombreDeEmpresa(nombreArchivo);
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo;
+        if (!esEmpresa) {
+            if (nombreArchivo.includes(",")) {
+                const i = nombreArchivo.indexOf(",");
+                apellido = nombreArchivo.slice(0, i).trim();
+                primerNombre = nombreArchivo.slice(i + 1).trim();
+            } else {
+                const partes = nombreArchivo.split(" ");
+                apellido = partes[0];
+                primerNombre = partes.slice(1).join(" ");
+            }
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const ramo = ramoSegurometal(segurometalValores(row, "rama")[0]);
+        const estadoTxt = segurometalValores(row, "estado")[0] || "";
+        const anulada = /anul|cancel|baja/.test(normalizeSearchText(estadoTxt));
+
+        return {
+            compania,
+            tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+            apellido,
+            primerNombre,
+            dni: "",
+            nombreAsegurado,
+            mail: "", telefono: "", domicilio: "",
+            numeroPoliza: numero,
+            ramo,
+            esVehiculo: ["Automotor", "Motovehículo", "Flota"].includes(ramo),
+            esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+            marca: "", modelo: "", anio: "", patente: "", motor: "", chasis: "",
+            cobertura: "", rubro: "", domicilioRiesgo: "", detalleRiesgo: "",
+            nota: "",
+            pago: pagoDefault,
+            inicioVigencia: parseExcelDateToIso(segurometalValores(row, "vig desde")[0]) || getTodayIsoLocal(),
+            finVigencia: parseExcelDateToIso(segurometalValores(row, "vig hasta")[0]) || getTodayIsoLocal(),
+            anulada,
+            motivoAnulacion: anulada ? `${estadoTxt} en Segurometal` : "",
+            fechaAnulacion: ""
+        };
+    });
+}
+
+// ------------------------------------------------------------------
+// LECTURA DE ARCHIVOS .CSV EN LA CARGA MASIVA
+// ------------------------------------------------------------------
+// La carga masiva también acepta .csv (el HTML solo ofrecía .xlsx / .xls)
+(function habilitarCsvEnCargaMasiva() {
+    const inp = document.getElementById("masiva-file");
+    if (inp) inp.setAttribute("accept", ".xlsx, .xls, .csv");
+})();
+
+function esArchivoCsv(file, bytes) {
+    if (/\.(csv|txt)$/i.test(file && file.name ? file.name : "")) return true;
+    // Sin extensión clara: si no es un .xlsx (ZIP "PK") ni un .xls (OLE D0 CF), se trata como texto
+    if (!bytes || bytes.length < 4) return false;
+    const esZip = bytes[0] === 0x50 && bytes[1] === 0x4B;
+    const esOle = bytes[0] === 0xD0 && bytes[1] === 0xCF;
+    const esHtml = /^\s*</.test(String.fromCharCode(...bytes.slice(0, 64)));
+    return !esZip && !esOle && !esHtml;
+}
+
+function decodificarTextoArchivo(bytes) {
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^﻿/, "");
+    } catch {
+        // Exportaciones de sistemas de compañías: acentos en codificación Windows (Latin-1)
+        return new TextDecoder("windows-1252").decode(bytes);
+    }
+}
+
+function parsearCsv(texto) {
+    const lineas = texto.split(/\r\n|\n|\r/);
+    // Separador: el que más aparece en las primeras líneas con contenido
+    const muestra = lineas.filter(l => l.trim()).slice(0, 10).join("\n");
+    const separador = [";", ",", "\t", "|"]
+        .map(s => [s, muestra.split(s).length])
+        .sort((a, b) => b[1] - a[1])[0][0];
+
+    const filas = [];
+    let fila = [];
+    let campo = "";
+    let entreComillas = false;
+    for (let i = 0; i < texto.length; i++) {
+        const ch = texto[i];
+        if (entreComillas) {
+            if (ch === '"' && texto[i + 1] === '"') { campo += '"'; i++; }
+            else if (ch === '"') entreComillas = false;
+            else campo += ch;
+        } else if (ch === '"' && campo === "") {
+            entreComillas = true;
+        } else if (ch === separador) {
+            fila.push(campo); campo = "";
+        } else if (ch === "\n" || ch === "\r") {
+            if (ch === "\r" && texto[i + 1] === "\n") i++;
+            fila.push(campo); filas.push(fila); fila = []; campo = "";
+        } else {
+            campo += ch;
+        }
+    }
+    if (campo !== "" || fila.length) { fila.push(campo); filas.push(fila); }
+    return filas.map(f => f.map(c => c.trim()));
+}
+
+// Arma un libro de Excel con todas las celdas como texto (así "05/06/2026" no se convierte en 6 de mayo)
+function leerCsvComoWorkbook(bytes) {
+    const matriz = parsearCsv(decodificarTextoArchivo(bytes));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matriz), "CSV");
+    return wb;
+}
+
+// ------------------------------------------------------------------
+// FORMATO "CARTERA COMPLETA" DE BBVA SEGUROS (.csv separado por ";")
+// Se toman: Descripción Rama (ramo), Póliza, Inicio/Fin Vigencia, Nombre completo
+// ("APELLIDO NOMBRE | CUIL20404023315"), CUIL (→ DNI: sin los dos primeros dígitos ni el último)
+// y Medio de Pago (Banco Cuenta Corriente = CBU).
+// ------------------------------------------------------------------
+function esFormatoCarteraBbva(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    return ["descripcion rama", "poliza", "nombre completo", "inicio vigencia", "fin vigencia"].every(k => keys.includes(k));
+}
+
+// Ramo de la descripción de BBVA: se usa el ramo del sistema si coincide; si no, la descripción tal cual
+function ramoDesdeDescripcionBbva(desc) {
+    const t = ` ${normalizeSearchText(desc).replace(/[^a-z0-9]+/g, " ")} `;
+    if (!t.trim()) return "";
+    if (/ moto/.test(t)) return "Motovehículo";
+    if (/ (automotor|automotores|autos?|vehiculos?) /.test(t)) return "Automotor";
+    if (/ (combinado|hogar|vivienda)/.test(t)) return "Combinado familiar";
+    if (/ (integral de comercio|comercio) /.test(t)) return "Integral de comercio";
+    if (/ incendio/.test(t)) return "Incendio";
+    if (/ accidentes? personales /.test(t)) return "Accidentes personales";
+    if (/ (vida obligatorio|seguro colectivo de vida obligatorio) /.test(t)) return "Vida Obligatorio";
+    if (/ vida /.test(t)) return "Seguro de vida";
+    if (/ robo /.test(t)) return "Robo";
+    if (/ responsabilidad civil /.test(t)) return "Responsabilidad Civil";
+    if (/ (tecnico|seguro tecnico) /.test(t)) return "Seguro técnico";
+    // "RIESGOS VARIOS" → "Riesgos varios"
+    const limpio = String(desc).replace(/\s+/g, " ").trim().toLowerCase();
+    return limpio.charAt(0).toUpperCase() + limpio.slice(1);
+}
+
+function mapMedioPagoBbva(raw, pagoDefault) {
+    const t = normalizeSearchText(raw);
+    if (!t) return pagoDefault;
+    if (t.includes("tarjeta") || /\b(visa|master|amex|naranja|cabal)\b/.test(t)) return "Tarjeta de crédito";
+    if (t.includes("banco") || t.includes("cuenta") || t.includes("cbu") || t.includes("debito")) return "Débito automático (CBU)";
+    if (t.includes("efectivo") || t.includes("cupon") || t.includes("pago facil") || t.includes("rapipago")) return "Efectivo";
+    return pagoDefault;
+}
+
+function parseCarteraBbva(rows, compania, pagoDefault) {
+    const get = (row, nombre) => segurometalValores(row, nombre)[0] || "";
+
+    // 1) Una póliza por número: la del último suplemento (o la de vigencia más nueva)
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        const numero = get(row, "poliza").replace(/\.0+$/, "");
+        if (!numero || !get(row, "nombre completo")) return;
+        const supl = Number(get(row, "suplemento")) || 0;
+        const inicio = parseExcelDateToIso(get(row, "inicio vigencia"));
+        const prev = porPoliza.get(numero);
+        if (!prev || supl > prev.supl || (supl === prev.supl && inicio > prev.inicio)) {
+            porPoliza.set(numero, { row, supl, inicio });
+        }
+    });
+
+    // 2) Estructura estándar de importación
+    return Array.from(porPoliza.entries()).map(([numero, { row }]) => {
+        // "CAPOZUCCA AGUSTIN IGNACIO | CUIL20404023315" → "CAPOZUCCA AGUSTIN IGNACIO"
+        const nombreArchivo = get(row, "nombre completo").split("|")[0].replace(/\s+/g, " ").trim().toUpperCase();
+        const tipoPersona = normalizeSearchText(get(row, "tipo persona"));
+        const docRaw = get(row, "cuil") || get(row, "nro documento");
+        const doc = interpretarDocumentoCliente(docRaw, nombreArchivo);
+        const esEmpresa = tipoPersona.startsWith("jur") || (!tipoPersona.startsWith("fis") && (doc.esEmpresa || esNombreDeEmpresa(nombreArchivo)));
+        // Persona: el CUIL de 11 dígitos queda como DNI (sin los 2 primeros ni el último). Empresa: CUIT con guiones.
+        const digitos = String(docRaw).replace(/\D/g, "");
+        const dni = esEmpresa
+            ? (digitos.length === 11 ? `${digitos.slice(0, 2)}-${digitos.slice(2, 10)}-${digitos.slice(10)}` : digitos)
+            : (digitos.length === 11 ? digitos.slice(2, 10).replace(/^0+/, "") : doc.dni);
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo;
+        if (!esEmpresa) {
+            if (nombreArchivo.includes(",")) {
+                const i = nombreArchivo.indexOf(",");
+                apellido = nombreArchivo.slice(0, i).trim();
+                primerNombre = nombreArchivo.slice(i + 1).trim();
+            } else {
+                const partes = nombreArchivo.split(" ");
+                apellido = partes[0];
+                primerNombre = partes.slice(1).join(" ");
+            }
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const ramo = ramoDesdeDescripcionBbva(get(row, "descripcion rama"));
+        const estadoTxt = get(row, "descripcion");
+        const anulada = /anul|cancel|baja/.test(normalizeSearchText(estadoTxt));
+        const fechaAnul = parseExcelDateToIso(get(row, "inicio vigencia anulacion"));
+
+        return {
+            compania,
+            tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+            apellido,
+            primerNombre,
+            dni,
+            nombreAsegurado,
+            mail: "", telefono: "", domicilio: "",
+            numeroPoliza: numero,
+            ramo,
+            esVehiculo: ["Automotor", "Motovehículo", "Flota"].includes(ramo),
+            esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+            marca: "", modelo: "", anio: "", patente: "", motor: "", chasis: "",
+            cobertura: "", rubro: "", domicilioRiesgo: "",
+            // Qué cubre (ej. "TECNOLOGIA PORTATIL"), para que se vea en el detalle del riesgo
+            detalleRiesgo: get(row, "descripcion plan"),
+            nota: "",
+            pago: mapMedioPagoBbva(get(row, "medio de pago"), pagoDefault),
+            inicioVigencia: parseExcelDateToIso(get(row, "inicio vigencia")) || getTodayIsoLocal(),
+            finVigencia: parseExcelDateToIso(get(row, "fin vigencia")) || getTodayIsoLocal(),
+            anulada,
+            motivoAnulacion: anulada ? `${estadoTxt} en BBVA Seguros` : "",
+            // BBVA usa 01/01/1000 cuando no hay anulación
+            fechaAnulacion: anulada && fechaAnul && fechaAnul >= "1900" ? fechaAnul : ""
+        };
+    });
 }
 
 // Extrae un documento real (DNI 7-8 dígitos o CUIT XX-XXXXXXXX-X / J30-XXXXXXXX-X)
