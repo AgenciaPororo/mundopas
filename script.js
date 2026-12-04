@@ -4880,13 +4880,16 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             const esMapfre = !esHolando && esFormatoCarteraMapfre(rawRows);
             const esSegurometal = !esHolando && !esMapfre && esFormatoCarteraSegurometal(rawRows);
             const esBbva = !esHolando && !esMapfre && !esSegurometal && esFormatoCarteraBbva(rawRows);
+            const esRioUruguay = !esHolando && !esMapfre && !esSegurometal && !esBbva && esFormatoCarteraRioUruguay(rawRows);
             const formatoDetectado = esHolando
                 ? { nombre: "La Holando", clave: "holando" }
                 : esMapfre
                     ? { nombre: "Mapfre", clave: "mapfre" }
                     : esSegurometal
                         ? { nombre: "Segurometal", clave: "segurometal" }
-                        : (esBbva ? { nombre: "BBVA Seguros", clave: "bbva" } : null);
+                        : esBbva
+                            ? { nombre: "BBVA Seguros", clave: "bbva" }
+                            : (esRioUruguay ? { nombre: "Río Uruguay", clave: "uruguay" } : null);
             if (formatoDetectado && !normalizeSearchText(compania).includes(formatoDetectado.clave)) {
                 const seguir = confirm(
                     `El archivo tiene el formato de cartera de ${formatoDetectado.nombre}, pero elegiste "${compania}" como compañía.\n\n` +
@@ -4902,16 +4905,18 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                         ? parseCarteraSegurometal(rawRows, compania, pagoDefault)
                         : esBbva
                             ? parseCarteraBbva(rawRows, compania, pagoDefault)
-                            : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+                            : esRioUruguay
+                                ? parseCarteraRioUruguay(rawRows, compania, pagoDefault)
+                                : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
             const notaFormato = esHolando
                 ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
                   `De cada póliza se tomó el último endoso.`
                 : esMapfre
                     ? `\n\nFormato Mapfre: las pólizas se cargaron sin fechas de vigencia (el archivo solo trae el próximo vencimiento). ` +
                       `Completalas desde Editar.`
-                    : (esSegurometal || esBbva) && rawRows.length !== normalizedRows.length
-                        ? `\n\nFormato ${esBbva ? "BBVA Seguros" : "Segurometal"}: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
-                          `De cada póliza se tomó el último suplemento.`
+                    : (esSegurometal || esBbva || esRioUruguay) && rawRows.length !== normalizedRows.length
+                        ? `\n\nFormato ${esBbva ? "BBVA Seguros" : esRioUruguay ? "Río Uruguay" : "Segurometal"}: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
+                          `De cada póliza se tomó el último ${esRioUruguay ? "endoso" : "suplemento"}.`
                         : "";
             const validRows = normalizedRows.filter(item => {
                 const nom = normalizeSearchText(item.nombreAsegurado);
@@ -5272,7 +5277,8 @@ function separarMarcaModeloHolando(riesgo) {
 function esNombreDeEmpresa(nombre) {
     const tokens = normalizeSearchText(nombre).replace(/\./g, "").split(/[\s,]+/).filter(Boolean);
     const marcas = ["sa", "srl", "sas", "sca", "sh", "sociedad", "anonima", "cooperativa", "coop",
-                    "asociacion", "consorcio", "fundacion", "grupo", "ltda", "cia", "compania"];
+                    "asociacion", "consorcio", "fundacion", "grupo", "ltda", "cia", "compania",
+                    "hnos", "hermanos", "secc"]; // "SCATOLARO HNOS. S.H.", "MAGNO LOG S. CAP I SECC IV"
     return tokens.some(t => marcas.includes(t));
 }
 
@@ -5724,6 +5730,105 @@ function parseCarteraBbva(rows, compania, pagoDefault) {
             motivoAnulacion: anulada ? `${estadoTxt} en BBVA Seguros` : "",
             // BBVA usa 01/01/1000 cuando no hay anulación
             fechaAnulacion: anulada && fechaAnul && fechaAnul >= "1900" ? fechaAnul : ""
+        };
+    });
+}
+
+// ------------------------------------------------------------------
+// FORMATO "reportConsultaPoliza" DE RÍO URUGUAY SEGUROS (.xls)
+// Columnas: Póliza ("8-30476:0" = ramo-número:endoso) | Socio ("1341822 - CERCOS MARIANO") |
+//           Productor / Operador | Estado | Inicio Vigencia | Fin Vigencia | Cuotas | Descripción
+// Se toma solo el número de póliza (sin ramo ni endoso); el ramo sale del código antes del guion.
+// ------------------------------------------------------------------
+const RIO_URUGUAY_RAMOS = {
+    "2": "Transporte",
+    "4": "Automotor",
+    "7": "Responsabilidad Civil",      // "RC Comprensiva"
+    "8": "Casco - Embarcaciones",
+    "12": "Accidentes personales",
+    "18": "Vida Colectivo",            // "Convenio Mercantil - Muerte"
+    "20": "Motovehículo",
+    "21": "Caución",                   // "Garantía de adjudicación..."
+    "26": "Seguro de vida"             // "Temporario a 1 año - Muerte"
+};
+
+function partirPolizaRioUruguay(raw) {
+    const m = String(raw || "").replace(/\s+/g, "").match(/^(\d+)-(\d+)(?::(\d+))?$/);
+    return m ? { ramoCod: m[1], numero: m[2], endoso: Number(m[3] || 0) } : null;
+}
+
+function esFormatoCarteraRioUruguay(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    if (!["poliza", "socio", "inicio vigencia", "fin vigencia"].every(k => keys.includes(k))) return false;
+    // Confirmación: los números vienen como "ramo-número:endoso"
+    return rows.slice(0, 5).some(r => segurometalValores(r, "poliza").some(v => partirPolizaRioUruguay(v)));
+}
+
+// "DAL MOLIN ETELVINA ROSA" → apellido "DAL MOLIN"; "CERCOS MARIANO" → apellido "CERCOS"
+function separarApellidoNombre(nombreCompleto) {
+    const partes = String(nombreCompleto || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+    const particulas = ["DE", "DEL", "DELLA", "DAL", "DALLA", "DA", "DI", "LA", "LAS", "LOS", "VAN", "VON", "MC", "MAC", "SAN"];
+    let n = 1;
+    while (n < partes.length - 1 && particulas.includes(partes[n - 1].toUpperCase())) n++;
+    return { apellido: partes.slice(0, n).join(" "), nombre: partes.slice(n).join(" ") };
+}
+
+function parseCarteraRioUruguay(rows, compania, pagoDefault) {
+    const get = (row, nombre) => segurometalValores(row, nombre)[0] || "";
+
+    // 1) Una póliza por ramo + número: la del último endoso
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        const pol = partirPolizaRioUruguay(get(row, "poliza"));
+        if (!pol || !get(row, "socio")) return;
+        const clave = `${pol.ramoCod}-${pol.numero}`;
+        const prev = porPoliza.get(clave);
+        if (!prev || pol.endoso > prev.pol.endoso) porPoliza.set(clave, { row, pol });
+    });
+
+    // 2) Estructura estándar de importación
+    return Array.from(porPoliza.values()).map(({ row, pol }) => {
+        const nombreArchivo = quitarCodigoInicial(get(row, "socio")).toUpperCase();
+        const esEmpresa = esNombreDeEmpresa(nombreArchivo);
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo;
+        if (!esEmpresa) {
+            const sep = separarApellidoNombre(nombreArchivo);
+            apellido = sep.apellido;
+            primerNombre = sep.nombre;
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const ramo = RIO_URUGUAY_RAMOS[pol.ramoCod] || `Ramo ${pol.ramoCod}`;
+        const estadoTxt = get(row, "estado");
+        const anulada = /anul|cancel|baja/.test(normalizeSearchText(estadoTxt));
+
+        return {
+            compania,
+            tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+            apellido,
+            primerNombre,
+            dni: "",
+            nombreAsegurado,
+            mail: "", telefono: "", domicilio: "",
+            numeroPoliza: pol.numero,
+            ramo,
+            esVehiculo: ["Automotor", "Motovehículo", "Flota"].includes(ramo),
+            esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+            marca: "", modelo: "", anio: "", patente: "", motor: "", chasis: "",
+            cobertura: "", rubro: "", domicilioRiesgo: "",
+            // Descripción del bien/riesgo tal como la trae Río Uruguay (vehículo y patente, embarcación, etc.)
+            detalleRiesgo: get(row, "descripcion"),
+            nota: "",
+            pago: pagoDefault,
+            inicioVigencia: parseExcelDateToIso(get(row, "inicio vigencia")) || getTodayIsoLocal(),
+            finVigencia: parseExcelDateToIso(get(row, "fin vigencia")) || getTodayIsoLocal(),
+            anulada,
+            motivoAnulacion: anulada ? `${estadoTxt} en Río Uruguay` : "",
+            fechaAnulacion: ""
         };
     });
 }
