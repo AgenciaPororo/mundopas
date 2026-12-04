@@ -4882,6 +4882,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
             const esBbva = !esHolando && !esMapfre && !esSegurometal && esFormatoCarteraBbva(rawRows);
             const esRioUruguay = !esHolando && !esMapfre && !esSegurometal && !esBbva && esFormatoCarteraRioUruguay(rawRows);
             const esAllianz = !esHolando && !esMapfre && !esSegurometal && !esBbva && !esRioUruguay && esFormatoCarteraAllianz(rawRows);
+            const esPrevinca = !esHolando && !esMapfre && !esSegurometal && !esBbva && !esRioUruguay && !esAllianz && esFormatoCarteraPrevinca(rawRows);
             const formatoDetectado = esHolando
                 ? { nombre: "La Holando", clave: "holando" }
                 : esMapfre
@@ -4892,7 +4893,9 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                             ? { nombre: "BBVA Seguros", clave: "bbva" }
                             : esRioUruguay
                                 ? { nombre: "Río Uruguay", clave: "uruguay" }
-                                : (esAllianz ? { nombre: "Allianz", clave: "allianz" } : null);
+                                : esAllianz
+                                    ? { nombre: "Allianz", clave: "allianz" }
+                                    : (esPrevinca ? { nombre: "Previnca", clave: "previnca" } : null);
             if (formatoDetectado && !normalizeSearchText(compania).includes(formatoDetectado.clave)) {
                 const seguir = confirm(
                     `El archivo tiene el formato de cartera de ${formatoDetectado.nombre}, pero elegiste "${compania}" como compañía.\n\n` +
@@ -4912,7 +4915,9 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                                 ? parseCarteraRioUruguay(rawRows, compania, pagoDefault)
                                 : esAllianz
                                     ? parseCarteraAllianz(rawRows, compania, pagoDefault)
-                                    : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+                                    : esPrevinca
+                                        ? parseCarteraPrevinca(rawRows, compania, pagoDefault)
+                                        : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
             const notaFormato = esHolando
                 ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
                   `De cada póliza se tomó el último endoso.`
@@ -5942,6 +5947,80 @@ function parseCarteraAllianz(rows, compania, pagoDefault) {
                          parseExcelDateToIso(get(row, "fecha hasta vigencia")) || getTodayIsoLocal(),
             anulada,
             motivoAnulacion: anulada ? `${estadoTxt} en Allianz` : "",
+            fechaAnulacion: ""
+        };
+    });
+}
+
+// ------------------------------------------------------------------
+// FORMATO "Polizas_AAAA-MM-DD.xlsx" DE PREVINCA SEGUROS
+// Columnas: Rama | Póliza ("P - 7700") | Tomador ("Palazon Carlos Alberto") | Vigencia desde | Vigencia hasta | Estado | Saldo
+// Se toman: Rama (ramo), número de póliza (sin el prefijo "P - "), Tomador (APELLIDO, NOMBRE) y la vigencia.
+// ------------------------------------------------------------------
+function esFormatoCarteraPrevinca(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    return ["rama", "poliza", "tomador", "vigencia desde", "vigencia hasta"].every(k => keys.includes(k));
+}
+
+function parseCarteraPrevinca(rows, compania, pagoDefault) {
+    const get = (row, nombre) => segurometalValores(row, nombre)[0] || "";
+
+    // Una póliza por número (si se repite, la de vigencia más nueva)
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        // "P - 7700" → "7700" (si no hay prefijo de letras, queda tal cual)
+        const numero = get(row, "poliza").replace(/\.0+$/, "").replace(/^[A-Za-z]+\s*-\s*/, "").trim();
+        if (!numero || !get(row, "tomador")) return;
+        const desde = parseExcelDateToIso(get(row, "vigencia desde"));
+        const prev = porPoliza.get(numero);
+        if (!prev || desde > prev.desde) porPoliza.set(numero, { row, desde });
+    });
+
+    return Array.from(porPoliza.entries()).map(([numero, { row }]) => {
+        const nombreArchivo = get(row, "tomador").replace(/\s+/g, " ").toUpperCase();
+        const esEmpresa = esNombreDeEmpresa(nombreArchivo);
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo;
+        if (!esEmpresa) {
+            if (nombreArchivo.includes(",")) {
+                const i = nombreArchivo.indexOf(",");
+                apellido = nombreArchivo.slice(0, i).trim();
+                primerNombre = nombreArchivo.slice(i + 1).trim();
+            } else {
+                const sep = separarApellidoNombre(nombreArchivo);
+                apellido = sep.apellido;
+                primerNombre = sep.nombre;
+            }
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const ramo = ramoDesdeDescripcionBbva(get(row, "rama"));
+        const estadoTxt = get(row, "estado");
+        const anulada = /anul|cancel|baja/.test(normalizeSearchText(estadoTxt));
+
+        return {
+            compania,
+            tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+            apellido,
+            primerNombre,
+            dni: "",
+            nombreAsegurado,
+            mail: "", telefono: "", domicilio: "",
+            numeroPoliza: numero,
+            ramo,
+            esVehiculo: ["Automotor", "Motovehículo", "Flota"].includes(ramo),
+            esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+            marca: "", modelo: "", anio: "", patente: "", motor: "", chasis: "",
+            cobertura: "", rubro: "", domicilioRiesgo: "", detalleRiesgo: "",
+            nota: "",
+            pago: pagoDefault,
+            inicioVigencia: parseExcelDateToIso(get(row, "vigencia desde")) || getTodayIsoLocal(),
+            finVigencia: parseExcelDateToIso(get(row, "vigencia hasta")) || getTodayIsoLocal(),
+            anulada,
+            motivoAnulacion: anulada ? `${estadoTxt} en Previnca` : "",
             fechaAnulacion: ""
         };
     });
