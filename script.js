@@ -4861,7 +4861,22 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 return;
             }
 
-            const normalizedRows = rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+            // Formato "Pólizas en cartera" de La Holando: lector específico
+            const esHolando = esFormatoCarteraHolando(rawRows, compania);
+            if (esHolando && !normalizeSearchText(compania).includes("holando")) {
+                const seguir = confirm(
+                    `El archivo tiene el formato de cartera de La Holando, pero elegiste "${compania}" como compañía.\n\n` +
+                    `¿Querés importarlo igual en ${compania}?`
+                );
+                if (!seguir) return;
+            }
+            const normalizedRows = esHolando
+                ? parseCarteraHolando(rawRows, compania, pagoDefault)
+                : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+            const notaFormato = esHolando
+                ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
+                  `De cada póliza se tomó el último endoso.`
+                : "";
             const validRows = normalizedRows.filter(item => {
                 const nom = normalizeSearchText(item.nombreAsegurado);
                 const pol = normalizeSearchText(item.numeroPoliza);
@@ -5057,6 +5072,7 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 `• Asegurados nuevos: ${clientesCreados} (${clientesActualizados} actualizados)\n` +
                 `• Pólizas nuevas: ${polizasCreadas}\n` +
                 `• Pólizas actualizadas: ${polizasActualizadas}` +
+                notaFormato +
                 (filasRepetidas > 0 ? `\n• Filas repetidas (certificados del mismo número) omitidas: ${filasRepetidas}` : "") +
                 (polizasNumeroError.length > 0
                     ? `\n\n⚠ ${polizasNumeroError.length} póliza(s) con el número mal cargado. Se crearon igual con todos sus datos, pero quedaron marcadas como "N° mal cargado" en Pólizas:\n` +
@@ -5154,6 +5170,141 @@ function extractSheetRowsAutoHeader(worksheet) {
     }
 
     return dataRows;
+}
+
+// ------------------------------------------------------------------
+// FORMATO "PÓLIZAS EN CARTERA" DE LA HOLANDO SUDAMERICANA
+// Columnas: Productor | Sección | Póliza | Endoso | Asegurado | Emisión |
+//           Inicio Vigencia | Fin Vigencia | Estado | ... | Riesgo | Producto | Ubicación
+// - Cada póliza aparece una vez por endoso/refacturación: se toma el último endoso.
+// - Sección "3 - Automotores" → ramo sin el código.
+// - Asegurado "5625514 - Barrilli Sociedad Anonima" → sin el número de cliente.
+// - Riesgo "Volkswagen Volkswagen Amarok ..." → Marca "Volkswagen", Modelo "Amarok ...".
+// ------------------------------------------------------------------
+function holandoGet(row, header) {
+    const target = normalizeSearchText(header);
+    for (const [k, v] of Object.entries(row)) {
+        if (normalizeSearchText(k) === target) return String(v ?? "").replace(/\s+/g, " ").trim();
+    }
+    return "";
+}
+
+function esFormatoCarteraHolando(rows, compania) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(normalizeSearchText);
+    const tiene = (k) => keys.includes(k);
+    const base = tiene("poliza") && tiene("asegurado") && tiene("riesgo") &&
+                 tiene("inicio vigencia") && tiene("fin vigencia");
+    if (!base) return false;
+    return (tiene("seccion") && tiene("endoso")) || normalizeSearchText(compania).includes("holando");
+}
+
+// "3 - Automotores" → "Automotores"; "5625514 - Barrilli S.A." → "Barrilli S.A."
+function quitarCodigoInicial(txt) {
+    return String(txt || "").replace(/^\s*\d+\s*-\s*/, "").replace(/\s+/g, " ").trim();
+}
+
+// Si la marca viene repetida ("Toyota Toyota Etios ...") se toma una sola vez.
+// Contempla marcas de más de una palabra ("Mercedes Benz Mercedes Benz Sprinter").
+function separarMarcaModeloHolando(riesgo) {
+    const palabras = String(riesgo || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+    if (!palabras.length) return { marca: "", modelo: "" };
+    const igual = (a, b) => normalizeSearchText(a) === normalizeSearchText(b);
+    for (let k = Math.min(3, Math.floor(palabras.length / 2)); k >= 1; k--) {
+        const primera = palabras.slice(0, k);
+        const siguiente = palabras.slice(k, 2 * k);
+        if (primera.every((w, i) => igual(w, siguiente[i]))) {
+            return { marca: primera.join(" "), modelo: palabras.slice(2 * k).join(" ") };
+        }
+    }
+    return { marca: palabras[0], modelo: palabras.slice(1).join(" ") };
+}
+
+function esNombreDeEmpresa(nombre) {
+    const tokens = normalizeSearchText(nombre).replace(/\./g, "").split(/[\s,]+/).filter(Boolean);
+    const marcas = ["sa", "srl", "sas", "sca", "sh", "sociedad", "anonima", "cooperativa", "coop",
+                    "asociacion", "consorcio", "fundacion", "grupo", "ltda", "cia", "compania"];
+    return tokens.some(t => marcas.includes(t));
+}
+
+function parseCarteraHolando(rows, compania, pagoDefault) {
+    // 1) Quedarse con el último endoso de cada póliza
+    const porPoliza = new Map();
+    rows.forEach(row => {
+        const numero = holandoGet(row, "Póliza");
+        const asegurado = holandoGet(row, "Asegurado");
+        if (!numero || !asegurado) return;
+        const endoso = Number(holandoGet(row, "Endoso")) || 0;
+        const inicio = parseExcelDateToIso(holandoGet(row, "Inicio Vigencia"));
+        const prev = porPoliza.get(numero);
+        if (!prev || endoso > prev.endoso || (endoso === prev.endoso && inicio > prev.inicio)) {
+            porPoliza.set(numero, { row, endoso, inicio });
+        }
+    });
+
+    // 2) Pasar cada póliza a la estructura estándar de importación
+    return Array.from(porPoliza.entries()).map(([numero, { row }]) => {
+        const nombreArchivo = quitarCodigoInicial(holandoGet(row, "Asegurado"));
+        const tipoCliente = esNombreDeEmpresa(nombreArchivo) ? "EMPRESA" : "PERSONA";
+
+        let apellido = "";
+        let primerNombre = "";
+        let nombreAsegurado = nombreArchivo.toUpperCase();
+        if (tipoCliente === "PERSONA") {
+            const partes = nombreArchivo.split(" ");
+            apellido = partes[0].toUpperCase();
+            primerNombre = partes.slice(1).join(" ").toUpperCase();
+            nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+        }
+
+        const ramo = mapExcelRamo(quitarCodigoInicial(holandoGet(row, "Sección")), "", "", "", "");
+        const esVehiculo = ["Automotor", "Motovehículo", "Flota"].includes(ramo);
+        const esInmueble = ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo);
+
+        const estadoRaw = normalizeSearchText(holandoGet(row, "Estado"));
+        const anulada = /anul|cancel|baja/.test(estadoRaw);
+
+        const riesgo = holandoGet(row, "Riesgo");
+        const ubicacion = holandoGet(row, "Ubicación");
+        const { marca, modelo } = esVehiculo ? separarMarcaModeloHolando(riesgo) : { marca: "", modelo: "" };
+
+        return {
+            compania,
+            tipoCliente,
+            apellido,
+            primerNombre,
+            dni: "",
+            nombreAsegurado,
+            mail: "",
+            telefono: "",
+            domicilio: "",
+            numeroPoliza: numero,
+            ramo,
+            esVehiculo,
+            esInmueble,
+            marca,
+            modelo,
+            anio: "",
+            patente: "",
+            motor: "",
+            chasis: "",
+            cobertura: "",
+            rubro: "",
+            domicilioRiesgo: esVehiculo ? "" : (
+                ubicacion && !normalizeSearchText(riesgo).includes(normalizeSearchText(ubicacion))
+                    ? [riesgo, ubicacion].filter(Boolean).join(", ")
+                    : riesgo
+            ),
+            detalleRiesgo: esVehiculo || esInmueble ? "" : riesgo,
+            nota: "",
+            pago: pagoDefault,
+            inicioVigencia: parseExcelDateToIso(holandoGet(row, "Inicio Vigencia")) || getTodayIsoLocal(),
+            finVigencia: parseExcelDateToIso(holandoGet(row, "Fin Vigencia")) || getTodayIsoLocal(),
+            anulada,
+            motivoAnulacion: anulada ? `${holandoGet(row, "Estado")} en La Holando` : "",
+            fechaAnulacion: ""
+        };
+    });
 }
 
 // Extrae un documento real (DNI 7-8 dígitos o CUIT XX-XXXXXXXX-X / J30-XXXXXXXX-X)
