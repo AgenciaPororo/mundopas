@@ -25,7 +25,6 @@
 const VALID_USER = "pasprueba";
 const VALID_PASS = "paspororo";
 
-const DEFAULT_COMPANIES = ["San Cristóbal", "Sancor", "Mercantil Andina"];
 
 const RAMOS_LISTA = [
     "Automotor",
@@ -339,15 +338,19 @@ const DB = {
     },
     getCompanias() {
         try {
+            // Sin compañías precargadas: solo las que agregue el productor.
             const raw = localStorage.getItem("mp_companias");
-            let list = [...DEFAULT_COMPANIES];
+            let list = [];
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed) && parsed.length > 0) list = parsed;
+                if (Array.isArray(parsed)) list = parsed;
+            } else {
+                // Cuentas que nunca guardaron su lista: se conservan las compañías que ya usan sus pólizas
+                list = [...new Set(this.getPolizas().map(p => String(p.compania || "").trim()).filter(Boolean))];
             }
             return [...list].sort((a, b) => String(a).localeCompare(String(b), "es", { sensitivity: "base" }));
         } catch {
-            return [...DEFAULT_COMPANIES].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+            return [];
         }
     },
     saveAllCompanias(companias) {
@@ -2356,6 +2359,12 @@ function renderComisionesView() {
 
     const comp = compSel.value || DB.getCompanias()[0] || "";
     const year = yearSel.value || "2026";
+    if (!comp) {
+        if (banner) banner.innerHTML = "";
+        if (summaryRow) summaryRow.innerHTML = "";
+        tbody.innerHTML = `<tr><td colspan="7" class="muted-text" style="text-align:center; padding:1.2rem;">Todavía no hay compañías. Agregá una en <strong>Compañías</strong> para llevar el control de comisiones.</td></tr>`;
+        return;
+    }
     const meta = DB.getCompaniasMetaMap()[comp];
     const catCompCom = CATALOGO_COMPANIAS.find(c => normalizeSearchText(c.nombre) === normalizeSearchText(comp));
     const cuitDisp = (meta && meta.cuit) || (catCompCom ? catCompCom.cuit : "");
@@ -4861,22 +4870,31 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                 return;
             }
 
-            // Formato "Pólizas en cartera" de La Holando: lector específico
+            // Formatos con lector específico que se reconocen por sus columnas
             const esHolando = esFormatoCarteraHolando(rawRows, compania);
-            if (esHolando && !normalizeSearchText(compania).includes("holando")) {
+            const esMapfre = !esHolando && esFormatoCarteraMapfre(rawRows);
+            const formatoDetectado = esHolando
+                ? { nombre: "La Holando", clave: "holando" }
+                : (esMapfre ? { nombre: "Mapfre", clave: "mapfre" } : null);
+            if (formatoDetectado && !normalizeSearchText(compania).includes(formatoDetectado.clave)) {
                 const seguir = confirm(
-                    `El archivo tiene el formato de cartera de La Holando, pero elegiste "${compania}" como compañía.\n\n` +
+                    `El archivo tiene el formato de cartera de ${formatoDetectado.nombre}, pero elegiste "${compania}" como compañía.\n\n` +
                     `¿Querés importarlo igual en ${compania}?`
                 );
                 if (!seguir) return;
             }
             const normalizedRows = esHolando
                 ? parseCarteraHolando(rawRows, compania, pagoDefault)
-                : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
+                : esMapfre
+                    ? rawRows.map(r => normalizeMapfreRow(r, compania, pagoDefault))
+                    : rawRows.map(r => normalizeExcelRowToPolicySchema(r, compania, pagoDefault));
             const notaFormato = esHolando
                 ? `\n\nFormato La Holando: ${rawRows.length} fila(s) del archivo → ${normalizedRows.length} póliza(s). ` +
                   `De cada póliza se tomó el último endoso.`
-                : "";
+                : esMapfre
+                    ? `\n\nFormato Mapfre: las pólizas se cargaron sin fechas de vigencia (el archivo solo trae el próximo vencimiento). ` +
+                      `Completalas desde Editar.`
+                    : "";
             const validRows = normalizedRows.filter(item => {
                 const nom = normalizeSearchText(item.nombreAsegurado);
                 const pol = normalizeSearchText(item.numeroPoliza);
@@ -5003,8 +5021,13 @@ document.getElementById("form-masiva").addEventListener("submit", (e) => {
                     motivoAnulacion: item.anulada ? item.motivoAnulacion : (existingPolIdx >= 0 ? (polizas[existingPolIdx].motivoAnulacion || "") : ""),
                     fechaAnulacion: item.anulada ? (item.fechaAnulacion || getTodayIsoLocal()) : (existingPolIdx >= 0 ? (polizas[existingPolIdx].fechaAnulacion || "") : ""),
                     nota: item.nota || (existingPolIdx >= 0 ? polizas[existingPolIdx].nota || "" : ""),
-                    inicioVigencia: item.inicioVigencia || getTodayIsoLocal(),
-                    finVigencia: item.finVigencia || getTodayIsoLocal(),
+                    // Archivos sin vigencia (Mapfre): no se inventan fechas; si la póliza ya existía, se conservan las suyas
+                    inicioVigencia: item.sinVigencia
+                        ? (existingPolIdx >= 0 ? (polizas[existingPolIdx].inicioVigencia || "") : "")
+                        : (item.inicioVigencia || getTodayIsoLocal()),
+                    finVigencia: item.sinVigencia
+                        ? (existingPolIdx >= 0 ? (polizas[existingPolIdx].finVigencia || "") : "")
+                        : (item.finVigencia || getTodayIsoLocal()),
                     bien: bienObj,
                     adjuntos: existingPolIdx >= 0 && Array.isArray(polizas[existingPolIdx].adjuntos) ? polizas[existingPolIdx].adjuntos : [],
                     noRenovacionAuto: existingPolIdx >= 0 ? Boolean(polizas[existingPolIdx].noRenovacionAuto) : false,
@@ -5184,7 +5207,9 @@ function extractSheetRowsAutoHeader(worksheet) {
 function holandoGet(row, header) {
     const target = normalizeSearchText(header);
     for (const [k, v] of Object.entries(row)) {
-        if (normalizeSearchText(k) === target) return String(v ?? "").replace(/\s+/g, " ").trim();
+        if (normalizeSearchText(k) !== target) continue;
+        const val = String(v ?? "").replace(/\s+/g, " ").trim();
+        if (val) return val;
     }
     return "";
 }
@@ -5305,6 +5330,88 @@ function parseCarteraHolando(rows, compania, pagoDefault) {
             fechaAnulacion: ""
         };
     });
+}
+
+// ------------------------------------------------------------------
+// FORMATO "CARTERA VIGENTE" DE MAPFRE (cartera_vigente_al_DD_MM_AAAA_PAS_XXXXX.xlsx)
+// Títulos arriba y encabezados en la fila 7: PRODUCTOR | SECCIÓN | PÓLIZA | TIPO FACT. | ... |
+// FECHA VIG. | FORMA DE COBRO | ... | TOMADOR | DOMICILIO | LOCALIDAD | COD. POSTAL | TELÉFONO | ... | NRO. DOCUMENTO
+// - SECCIÓN = ramo. FECHA VIG. es el próximo vencimiento: NO se carga vigencia.
+// - FORMA DE COBRO: TC = Tarjeta de crédito, DD = Débito automático (CBU).
+// - TOMADOR "GARCIA ANGEL RAUL" → "GARCIA, ANGEL RAUL". Domicilio = DOMICILIO + LOCALIDAD.
+// ------------------------------------------------------------------
+function mapfreClave(k) {
+    return normalizeSearchText(k).replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Devuelve el primer valor con dato (la plantilla interna agrega columnas vacías con nombres parecidos)
+function mapfreGet(row, ...nombres) {
+    const buscadas = nombres.map(mapfreClave);
+    for (const [k, v] of Object.entries(row)) {
+        if (!buscadas.includes(mapfreClave(k))) continue;
+        const val = String(v ?? "").replace(/\s+/g, " ").trim();
+        if (val && !/^(none|null|undefined)$/i.test(val)) return val;
+    }
+    return "";
+}
+
+function esFormatoCarteraMapfre(rows) {
+    if (!Array.isArray(rows) || !rows.length) return false;
+    const keys = Object.keys(rows[0]).map(mapfreClave);
+    return keys.includes("tomador") && keys.includes("forma de cobro") &&
+           keys.includes("seccion") && keys.includes("poliza");
+}
+
+function mapFormaCobroMapfre(raw, pagoDefault) {
+    const f = normalizeSearchText(raw).replace(/[^a-z]/g, "");
+    if (f === "tc" || f.includes("tarjeta")) return "Tarjeta de crédito";
+    if (f === "dd" || f.includes("debito") || f.includes("cbu")) return "Débito automático (CBU)";
+    if (f === "ef" || f.includes("efectivo") || f.includes("cupon")) return "Efectivo";
+    return pagoDefault;
+}
+
+function normalizeMapfreRow(row, compania, pagoDefault) {
+    const tomador = mapfreGet(row, "tomador").toUpperCase();
+    const { dni, esEmpresa: esCuitEmpresa } = interpretarDocumentoCliente(
+        mapfreGet(row, "nro documento", "numero documento", "documento"), tomador
+    );
+    const esEmpresa = esCuitEmpresa || esNombreDeEmpresa(tomador);
+
+    let apellido = "";
+    let primerNombre = "";
+    let nombreAsegurado = tomador;
+    if (!esEmpresa && tomador) {
+        const partes = tomador.split(" ");
+        apellido = partes[0];
+        primerNombre = partes.slice(1).join(" ");
+        nombreAsegurado = primerNombre ? `${apellido}, ${primerNombre}` : apellido;
+    }
+
+    const domicilio = [mapfreGet(row, "domicilio"), mapfreGet(row, "localidad")].filter(Boolean).join(", ");
+    const ramo = mapExcelRamo(mapfreGet(row, "seccion"), "", "", "", "");
+
+    return {
+        compania,
+        tipoCliente: esEmpresa ? "EMPRESA" : "PERSONA",
+        apellido,
+        primerNombre,
+        dni,
+        nombreAsegurado,
+        mail: "",
+        telefono: mapfreGet(row, "telefono"),
+        domicilio,
+        numeroPoliza: mapfreGet(row, "poliza").replace(/\.0+$/, ""),
+        ramo,
+        esVehiculo: ["Automotor", "Motovehículo", "Flota"].includes(ramo),
+        esInmueble: ["Combinado familiar", "Integral de comercio", "Incendio"].includes(ramo),
+        marca: "", modelo: "", anio: "", patente: "", motor: "", chasis: "",
+        cobertura: "", rubro: "", domicilioRiesgo: "", detalleRiesgo: "",
+        nota: "",
+        pago: mapFormaCobroMapfre(mapfreGet(row, "forma de cobro"), pagoDefault),
+        sinVigencia: true,
+        inicioVigencia: "",
+        finVigencia: ""
+    };
 }
 
 // Extrae un documento real (DNI 7-8 dígitos o CUIT XX-XXXXXXXX-X / J30-XXXXXXXX-X)
@@ -7005,14 +7112,7 @@ function getCompanyColorIdx(comp) {
 
     const used = new Set(Object.values(companyColorCache));
     let idx = -1;
-    const preferred = key.includes("cristobal") ? 0 : key.includes("sancor") ? 1 : key.includes("mercantil") ? 2 : -1;
-    if (preferred >= 0 && !used.has(preferred)) idx = preferred;
-    if (idx < 0) {
-        for (let i = 3; i < COMPANY_COLOR_COUNT; i++) { if (!used.has(i)) { idx = i; break; } }
-    }
-    if (idx < 0) {
-        for (let i = 0; i < 3; i++) { if (!used.has(i)) { idx = i; break; } }
-    }
+    for (let i = 0; i < COMPANY_COLOR_COUNT; i++) { if (!used.has(i)) { idx = i; break; } }
     if (idx < 0) {
         let h = 0;
         for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
