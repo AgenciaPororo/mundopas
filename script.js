@@ -979,6 +979,8 @@ function exportSiniestrosExcel() {
             "Compañía": s.compania || "",
             "N° Póliza": s.polizaNumero || "",
             "Estado": stInfo.label,
+            "Fecha de cierre": s.fechaCierre ? formatDate(s.fechaCierre) : "",
+            "Días en resolverse": s.fechaCierre ? getDiasResolucionSiniestro(s.fecha, s.fechaCierre) : "",
             "Tramitador": tram.nombre || "",
             "Tel. Tramitador": tram.telefono || "",
             "Mail Tramitador": tram.mail || "",
@@ -1632,8 +1634,100 @@ document.getElementById("form-nueva-compania").addEventListener("submit", (e) =>
     renderCompaniasWorkspace();
 });
 
-function eliminarCompania(nombre) {
-    if (!confirm(`¿Seguro que desea eliminar la compañía "${nombre}"?`)) return;
+// Ventana de confirmación propia (reemplaza al confirm() del navegador)
+function ordoConfirm({ titulo, mensaje, confirmarTxt = "Confirmar", cancelarTxt = "Cancelar", peligro = false }) {
+    return new Promise(resolve => {
+        const modal = document.getElementById("modal-confirmar");
+        if (!modal) { resolve(confirm(mensaje.replace(/<[^>]+>/g, ""))); return; }
+        document.getElementById("modal-confirmar-titulo").innerHTML =
+            `<i class="fa-solid ${peligro ? "fa-triangle-exclamation" : "fa-circle-question"}"></i> ${escapeHtml(titulo)}`;
+        document.getElementById("modal-confirmar-mensaje").innerHTML = mensaje;
+        const btnOk = document.getElementById("modal-confirmar-ok");
+        const btnCancel = document.getElementById("modal-confirmar-cancelar");
+        const btnX = document.getElementById("modal-confirmar-x");
+        btnOk.className = `${peligro ? "btn-danger" : "btn-primary"} btn-sm`;
+        btnOk.innerHTML = escapeHtml(confirmarTxt);
+        btnCancel.textContent = cancelarTxt;
+        const cerrar = (val) => {
+            modal.classList.add("hidden");
+            btnOk.onclick = btnCancel.onclick = btnX.onclick = null;
+            resolve(val);
+        };
+        btnOk.onclick = () => cerrar(true);
+        btnCancel.onclick = () => cerrar(false);
+        btnX.onclick = () => cerrar(false);
+        modal.classList.remove("hidden");
+        btnCancel.focus();
+    });
+}
+
+// ¿Qué datos tiene cargados una compañía? (para avisar antes de borrarla)
+function getDatosCompania(nombre) {
+    const polizas = DB.getPolizas().filter(p => p.compania === nombre);
+    const siniestros = DB.getSiniestros().filter(si => si.compania === nombre);
+    const comYears = DB.getComisiones()[nombre] || {};
+    let mesesComision = 0;
+    Object.values(comYears).forEach(meses => Object.values(meses || {}).forEach(e => {
+        if (e && (e.enviada || (e.monto !== "" && e.monto !== undefined && e.monto !== null && Number(e.monto) !== 0) || e.nota || (Array.isArray(e.facturas) && e.facturas.length))) mesesComision++;
+    }));
+    const meta = DB.getCompaniasMetaMap()[nombre] || {};
+    const metaCampos = ["cbuTransferencia", "telAtencion", "telSiniestros", "telGrua", "portalUsuario", "portalPassword", "portalLink"]
+        .some(k => String(meta[k] || "").trim());
+    const metaListas = ["linksInteres", "notasRankeadas", "contactos", "materiales"].some(k => Array.isArray(meta[k]) && meta[k].length);
+    return {
+        polizas: polizas.length,
+        polizasVigentes: polizas.filter(p => getPolizaVigenciaStatus(p) === "VIGENTE").length,
+        siniestros: siniestros.length,
+        siniestrosActivos: siniestros.filter(si => !(SINIESTRO_ESTADOS[si.estado] || {}).closed).length,
+        mesesComision,
+        tieneFicha: metaCampos || metaListas
+    };
+}
+
+async function eliminarCompania(nombre) {
+    const d = getDatosCompania(nombre);
+    const tieneDatos = d.polizas > 0 || d.siniestros > 0 || d.mesesComision > 0 || d.tieneFicha;
+    const nom = escapeHtml(nombre);
+
+    if (!tieneDatos) {
+        const ok = await ordoConfirm({
+            titulo: "Eliminar compañía",
+            mensaje: `<p>¿Querés eliminar <strong>${nom}</strong>? No tiene pólizas, siniestros ni comisiones cargadas.</p>`,
+            confirmarTxt: "Eliminar",
+            peligro: true
+        });
+        if (!ok) return;
+    } else {
+        const items = [];
+        if (d.polizas) items.push(`<li><strong>${d.polizas}</strong> póliza(s)${d.polizasVigentes ? `, ${d.polizasVigentes} vigente(s)` : ""}</li>`);
+        if (d.siniestros) items.push(`<li><strong>${d.siniestros}</strong> siniestro(s)${d.siniestrosActivos ? `, ${d.siniestrosActivos} en gestión` : ""}</li>`);
+        if (d.mesesComision) items.push(`<li><strong>${d.mesesComision}</strong> mes(es) de comisiones con datos</li>`);
+        if (d.tieneFicha) items.push(`<li>Datos de la ficha (portal, teléfonos, contactos, links, notas o material)</li>`);
+        const ok1 = await ordoConfirm({
+            titulo: "Eliminar compañía y sus datos",
+            mensaje: `<p><strong>${nom}</strong> tiene información cargada:</p><ul class="confirm-list">${items.join("")}</ul><p>¿Realmente querés eliminar la compañía y <strong>todos sus datos</strong>?</p>`,
+            confirmarTxt: "Sí, eliminar",
+            peligro: true
+        });
+        if (!ok1) return;
+        const ok2 = await ordoConfirm({
+            titulo: "Esta acción no se puede deshacer",
+            mensaje: `<p>Se van a eliminar <strong>definitivamente</strong> todos los datos, pólizas y siniestros de <strong>${nom}</strong>, junto con sus comisiones.</p><p>Esta acción <strong>no podrá deshacerse</strong>. Los asegurados se conservan.</p><p>¿Confirmás que querés eliminar todo?</p>`,
+            confirmarTxt: "Eliminar todo definitivamente",
+            cancelarTxt: "No, conservar",
+            peligro: true
+        });
+        if (!ok2) return;
+
+        const polIds = new Set(DB.getPolizas().filter(p => p.compania === nombre).map(p => p.id));
+        DB.saveAllPolizas(DB.getPolizas().filter(p => p.compania !== nombre));
+        DB.saveAllSiniestros(DB.getSiniestros().filter(si => si.compania !== nombre && !polIds.has(si.polizaId)));
+        const coms = DB.getComisiones();
+        delete coms[nombre];
+        DB.saveAllComisiones(coms);
+        polIds.forEach(id => selectedPolizaIds.delete(id));
+    }
+
     const updated = DB.getCompanias().filter(c => c !== nombre);
     DB.saveAllCompanias(updated);
     DB.removeCompaniaMeta(nombre);
@@ -1644,6 +1738,12 @@ function eliminarCompania(nombre) {
     renderCompanyFiltersAndSelects();
     renderCompaniasWorkspace();
     renderPolizas();
+    renderClientesPage();
+    renderSiniestros();
+    populateComisionesSelectors();
+    renderComisionesView();
+    syncSystemNotifications();
+    renderInicioClosableNotices();
 }
 
 function getPolizaVigenciaStatus(p) {
@@ -1935,9 +2035,9 @@ function renderCompaniasWorkspaceBase() {
                 <button type="button" class="btn-outline-dark btn-xs" onclick="selectCompanyFilter('${escapeAttr(activeComp)}'); switchMainTab('polizas');">
                     <i class="fa-solid fa-filter"></i> Ver pólizas
                 </button>
-                ${companias.length > 1 ? `<button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarCompania('${escapeAttr(activeComp)}')">
+                <button type="button" class="btn-outline-xs" style="color:#ef4444; border-color:#fecaca;" onclick="eliminarCompania('${escapeAttr(activeComp)}')">
                     <i class="fa-solid fa-trash"></i> Eliminar
-                </button>` : ""}
+                </button>
             </div>
         </div>
 
@@ -2940,9 +3040,7 @@ function getFaltantesCliente(c) {
 
 function getAllClienteEtiquetas() {
     const set = new Map();
-    ["No paga"].forEach(preset => {
-        set.set(normalizeSearchText(preset), preset);
-    });
+    // Sin etiquetas por defecto: cada productor crea las suyas
     DB.getClientes().forEach(c => {
         (c.etiquetas || []).forEach(tag => {
             const clean = String(tag || "").trim();
@@ -7078,6 +7176,55 @@ document.getElementById("form-siniestro").addEventListener("submit", (e) => {
         });
     }
 
+    // Cambios automáticos en el historial de gestiones
+    const prevSin = existingId ? DB.getSiniestros().find(item => item.id === existingId) : null;
+    const ahoraTxt = formatNowDateTime();
+    const hoyIso = getTodayIsoLocal();
+    let avisoTextoFinal = avisoTexto;
+    let avisoFechaFinal = avisoFecha;
+    let avisoResueltoFinal = avisoResuelto;
+    if (avisoTexto && avisoResuelto) {
+        // El aviso realizado deja de figurar como aviso y queda registrado como gestión
+        tempSiniestroGestiones.unshift({
+            id: nextUid("GES"),
+            fechaHora: ahoraTxt,
+            texto: `Aviso realizado: ${avisoTexto}${avisoFecha ? ` (programado para el ${formatDate(avisoFecha)})` : ""}`,
+            auto: true
+        });
+        avisoTextoFinal = "";
+        avisoFechaFinal = "";
+        avisoResueltoFinal = false;
+    }
+
+    const estabaCerrado = !!(prevSin && (SINIESTRO_ESTADOS[prevSin.estado] || {}).closed);
+    const quedaCerrado = !!(SINIESTRO_ESTADOS[estado] || {}).closed;
+    let fechaCierre = prevSin ? (prevSin.fechaCierre || "") : "";
+    if (quedaCerrado && (!estabaCerrado || !fechaCierre)) {
+        fechaCierre = hoyIso;
+        const diasRes = getDiasResolucionSiniestro(fecha, fechaCierre);
+        tempSiniestroGestiones.unshift({
+            id: nextUid("GES"),
+            fechaHora: ahoraTxt,
+            texto: `Siniestro cerrado: ${SINIESTRO_ESTADOS[estado].label}${diasRes !== null ? ` (se resolvió en ${diasRes} día${diasRes === 1 ? "" : "s"})` : ""}`,
+            auto: true
+        });
+    } else if (quedaCerrado && estabaCerrado && prevSin.estado !== estado) {
+        tempSiniestroGestiones.unshift({
+            id: nextUid("GES"),
+            fechaHora: ahoraTxt,
+            texto: `Cambio de cierre: ${SINIESTRO_ESTADOS[prevSin.estado].label} → ${SINIESTRO_ESTADOS[estado].label}`,
+            auto: true
+        });
+    } else if (!quedaCerrado && estabaCerrado) {
+        fechaCierre = "";
+        tempSiniestroGestiones.unshift({
+            id: nextUid("GES"),
+            fechaHora: ahoraTxt,
+            texto: `Siniestro reabierto: ${(SINIESTRO_ESTADOS[estado] || { label: estado }).label}`,
+            auto: true
+        });
+    }
+
     const siniestroObj = {
         id: existingId || nextUid("SIN"),
         clienteId: cliente.id,
@@ -7093,9 +7240,10 @@ document.getElementById("form-siniestro").addEventListener("submit", (e) => {
         detalle,
         gestiones: [...tempSiniestroGestiones],
         documentos: [...tempSiniestroDocs],
-        avisoTexto,
-        avisoFecha,
-        avisoResuelto
+        avisoTexto: avisoTextoFinal,
+        avisoFecha: avisoFechaFinal,
+        avisoResuelto: avisoResueltoFinal,
+        fechaCierre
     };
 
     DB.upsertSiniestro(siniestroObj);
@@ -7240,8 +7388,14 @@ function verHistorialSiniestro(siniestroId) {
         `<i class="fa-solid fa-eye"></i> Historial del Siniestro #${escapeHtml(s.numero)}`;
 
     document.getElementById("historial-siniestro-body").innerHTML = `
-        <p><strong>Siniestro N°:</strong> #${escapeHtml(s.numero)} | <strong>Fecha:</strong> ${formatDate(s.fecha)} ${dias !== null ? `(${dias} día(s) transcurridos)` : ""}</p>
+        <p><strong>Siniestro N°:</strong> #${escapeHtml(s.numero)} | <strong>Fecha:</strong> ${formatDate(s.fecha)} ${!stInfo.closed && dias !== null ? `(${dias} día(s) transcurridos)` : ""}</p>
         <p><strong>Estado:</strong> <span class="badge ${stInfo.badge}">${escapeHtml(stInfo.label)}</span></p>
+        ${stInfo.closed ? (() => {
+            const diasRes = getDiasResolucionSiniestro(s.fecha, s.fechaCierre);
+            return s.fechaCierre
+                ? `<div class="cierre-siniestro-box"><i class="fa-solid fa-flag-checkered"></i> <span><strong>Fecha de finalización:</strong> ${formatDate(s.fechaCierre)}</span><span class="cierre-dias"><strong>${diasRes}</strong> día${diasRes === 1 ? "" : "s"} en resolverse</span></div>`
+                : `<div class="cierre-siniestro-box"><i class="fa-solid fa-flag-checkered"></i> <span><strong>Fecha de finalización:</strong> no registrada (se cerró antes de que Ordo guardara esta fecha)</span></div>`;
+        })() : ""}
         <p><strong>Asegurado / Cliente:</strong> ${escapeHtml(s.clienteNombre)} (DNI/CUIT: ${escapeHtml(s.clienteDni || "-")})</p>
         <p><strong>Compañía / Póliza:</strong> ${escapeHtml(s.compania)} — Póliza #${escapeHtml(s.polizaNumero)}</p>
         ${(tram.nombre || tram.telefono || tram.mail) ? `
@@ -7253,7 +7407,7 @@ function verHistorialSiniestro(siniestroId) {
             </div>
         ` : ""}
         ${s.detalle ? `<p><strong>Detalle / Relato:</strong> ${escapeHtml(s.detalle)}</p>` : ""}
-        ${s.avisoTexto ? `<p><strong>Aviso programado:</strong> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""} ${s.avisoResuelto ? `<span class="badge badge-auto">Realizado</span>` : `<span class="badge badge-warn">Pendiente</span>`}</p>` : ""}
+        ${s.avisoTexto && !s.avisoResuelto ? `<p><strong>Aviso programado:</strong> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""} <span class="badge badge-warn">Pendiente</span></p>` : ""}
         <hr>
         <h4>Historial de Gestiones (${gestiones.length})</h4>
         <div class="gestiones-timeline" style="margin-bottom:0.75rem;">${gestionesHtml}</div>
@@ -7351,12 +7505,12 @@ function renderSiniestros() {
         const diasTranscurridos = getDaysElapsedFromDate(s.fecha);
 
         let avisoHtml = "";
-        if (s.avisoTexto) {
-            if (!s.avisoResuelto) {
-                avisoHtml = `<div class="siniestro-flag siniestro-flag-active"><i class="fa-solid fa-bell"></i> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""}</div>`;
-            } else {
-                avisoHtml = `<div class="siniestro-flag siniestro-flag-resolved"><i class="fa-solid fa-check"></i> Aviso realizado: ${escapeHtml(s.avisoTexto)}</div>`;
-            }
+        if (s.avisoTexto && !s.avisoResuelto) {
+            avisoHtml = `<div class="siniestro-flag siniestro-flag-active"><i class="fa-solid fa-bell"></i> ${escapeHtml(s.avisoTexto)} ${s.avisoFecha ? `(${formatDate(s.avisoFecha)})` : ""}</div>`;
+        }
+        if (stInfo.closed && s.fechaCierre) {
+            const diasRes = getDiasResolucionSiniestro(s.fecha, s.fechaCierre);
+            avisoHtml += `<div class="siniestro-flag siniestro-flag-resolved"><i class="fa-solid fa-flag-checkered"></i> Cerrado el ${formatDate(s.fechaCierre)} · ${diasRes} día${diasRes === 1 ? "" : "s"}</div>`;
         }
 
         const tramHtml = (tram.nombre || tram.telefono || tram.mail)
@@ -7961,6 +8115,17 @@ function getDaysUntilDate(dateStr) {
     return Math.round((target - today) / (1000 * 60 * 60 * 24));
 }
 
+// Días entre la fecha del siniestro y su cierre
+function getDiasResolucionSiniestro(fechaIso, cierreIso) {
+    if (!fechaIso || !cierreIso) return null;
+    const a = String(fechaIso).split("-").map(Number);
+    const b = String(cierreIso).split("-").map(Number);
+    if (a.length !== 3 || b.length !== 3) return null;
+    const d1 = new Date(a[0], a[1] - 1, a[2]);
+    const d2 = new Date(b[0], b[1] - 1, b[2]);
+    return Math.max(0, Math.round((d2 - d1) / 86400000));
+}
+
 function getDaysElapsedFromDate(dateStr) {
     const daysUntil = getDaysUntilDate(dateStr);
     if (daysUntil === null) return null;
@@ -8333,6 +8498,8 @@ const REPORTES = [
                     "Tramitador": tram.nombre || "",
                     "Tel. Tramitador": tram.telefono || "",
                     "Mail Tramitador": tram.mail || "",
+                    "Fecha de cierre": s.fechaCierre ? formatDate(s.fechaCierre) : "",
+                    "Días en resolverse": s.fechaCierre ? getDiasResolucionSiniestro(s.fecha, s.fechaCierre) : "",
                     "Cantidad de gestiones": (s.gestiones || []).length,
                     "Última gestión": ult,
                     "Detalle": s.detalle || ""
@@ -8617,8 +8784,8 @@ function renderReportesView() {
                             ${r.nota ? `<p class="rep-nota">${escapeHtml(r.nota)}</p>` : ""}
                             <div class="rep-card-foot">
                                 <span class="rep-count" id="rep-count-${r.id}">—</span>
-                                <button type="button" class="btn-excel btn-sm" onclick="descargarReporte('${r.id}')">
-                                    <i class="fa-solid fa-file-arrow-down"></i> Descargar Excel
+                                <button type="button" class="btn-excel btn-sm btn-icon-only" onclick="descargarReporte('${r.id}')" title="Descargar Excel" aria-label="Descargar ${escapeAttr(r.titulo)} en Excel">
+                                    <i class="fa-solid fa-file-arrow-down"></i>
                                 </button>
                             </div>
                         </article>`).join("")}
@@ -8687,4 +8854,82 @@ function descargarReporteCompleto() {
         { name: "Asegurados", rows: clientesRows },
         { name: "Siniestros", rows: sinRep }
     ], "Cartera_completa");
+}
+
+// ==========================================
+// 10. IMPRIMIR / GUARDAR PDF (ventanas de póliza y siniestro)
+//     Se imprime una copia limpia del contenido en un iframe oculto;
+//     desde el diálogo del navegador se elige "Guardar como PDF".
+// ==========================================
+function imprimirVentana(bodyId, tituloId, tituloFallback) {
+    const body = document.getElementById(bodyId);
+    if (!body) return;
+    const titleEl = tituloId ? document.getElementById(tituloId) : null;
+    const titulo = (titleEl ? titleEl.textContent : "").trim() || tituloFallback || "Ordo";
+
+    const copia = body.cloneNode(true);
+    copia.querySelectorAll("button, input, select, textarea, script, .no-print").forEach(el => el.remove());
+    copia.querySelectorAll("a").forEach(a => {
+        const href = a.getAttribute("href") || "";
+        if (href.startsWith("data:") || !a.textContent.trim()) a.remove();
+    });
+    copia.querySelectorAll("[onclick]").forEach(el => el.removeAttribute("onclick"));
+
+    const pas = DB.getPasProfile();
+    const pie = [pas.matricula, pas.mail].filter(Boolean).map(escapeHtml).join(" · ");
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>${escapeHtml(titulo)}</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; font-size: 11pt; line-height: 1.45; margin: 0; }
+  .doc-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f4c81; padding-bottom: 8px; margin-bottom: 14px; }
+  .doc-brand { font-family: "Outfit", "Segoe UI", Arial, sans-serif; font-weight: 700; font-size: 22pt; letter-spacing: -0.03em; color: #0b1f3a; line-height: 1; }
+  .doc-meta { font-size: 9pt; color: #64748b; text-align: right; }
+  h1 { font-size: 14pt; color: #093256; margin: 0 0 12px; }
+  h4 { font-size: 11.5pt; color: #093256; margin: 12px 0 6px; }
+  p { margin: 0 0 6px; }
+  hr { border: none; border-top: 1px solid #e2e8f0; margin: 10px 0; }
+  i[class*="fa-"] { display: none; }
+  .badge { display: inline-block; padding: 1px 7px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 9pt; font-weight: 600; }
+  .gestion-item-row, .attachment-row, .tramitador-inline-box, .bien-box, .client-poliza-pill, .cierre-siniestro-box, .numero-alerta, .gestiones-timeline > div {
+    border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 9px; margin: 0 0 5px; background: #fff; break-inside: avoid; }
+  .cierre-siniestro-box { display: flex; gap: 14px; flex-wrap: wrap; border-color: #a7f3d0; background: #f0fdf4; }
+  .gestion-item-time { font-size: 9pt; font-weight: 700; color: #0369a1; }
+  .muted-text { color: #64748b; font-size: 9.5pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  th, td { border: 1px solid #e2e8f0; padding: 4px 6px; text-align: left; }
+  img { max-width: 100%; }
+  .doc-foot { margin-top: 18px; padding-top: 6px; border-top: 1px solid #e2e8f0; font-size: 8.5pt; color: #94a3b8; display: flex; justify-content: space-between; }
+</style></head><body>
+  <div class="doc-head"><div class="doc-brand">ordo</div><div class="doc-meta">Emitido el ${escapeHtml(formatNowDateTime())}</div></div>
+  <h1>${escapeHtml(titulo)}</h1>
+  <div class="doc-body">${copia.innerHTML}</div>
+  <div class="doc-foot"><span>${pie}</span><span>ordo</span></div>
+</body></html>`;
+
+    let frame = document.getElementById("ordo-print-frame");
+    if (frame) frame.remove();
+    frame = document.createElement("iframe");
+    frame.id = "ordo-print-frame";
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = "position:fixed; right:0; bottom:0; width:0; height:0; border:0; visibility:hidden;";
+    document.body.appendChild(frame);
+    const doc = frame.contentWindow.document;
+    doc.open();
+    doc.write(html);
+    doc.close();
+    const lanzar = () => {
+        try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+        } catch (e) {
+            alert("No se pudo abrir la impresión. Probá nuevamente.");
+        }
+    };
+    // Espera a que carguen las imágenes adjuntas antes de imprimir
+    const imgs = Array.from(doc.images || []);
+    if (imgs.length === 0) { setTimeout(lanzar, 50); return; }
+    let pendientes = imgs.length;
+    const listo = () => { if (--pendientes <= 0) lanzar(); };
+    imgs.forEach(img => { if (img.complete) listo(); else { img.onload = listo; img.onerror = listo; } });
 }
